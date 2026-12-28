@@ -15,19 +15,29 @@ elif hasattr(sys.stderr, 'reconfigure'):
 import json
 import webbrowser
 import webview
-from datetime import datetime
+import threading
+from datetime import datetime, timedelta
 from core.db import (
     init_db, get_setting, set_setting, get_all_settings,
     get_recent_logs, log_comment, add_target_url, export_logs_to_csv,
     get_fanpages, save_fanpage, set_selected_fanpage, get_selected_fanpage,
     get_recent_threads_logs, log_threads_comment, export_threads_logs_to_csv,
-    get_recent_x_logs, log_x_comment, export_x_logs_to_csv
+    get_recent_x_logs, log_x_comment, export_x_logs_to_csv,
+    count_sent_comments, recent_sent_comments, resolve_comment_review,
+    is_post_already_commented, is_threads_post_already_commented, is_x_post_already_commented,
+    get_checkpoint_hold, set_checkpoint_hold, clear_checkpoint_hold, recent_threads_posts, recent_hot_posts,
+    hot_batch_rows
 )
+from core.guardrails import valid_post_url, comment_quality_error, is_checkpoint_message
 from core.ai_engine import AIEngine
 from core.browser_engine import BrowserEngine
 from core.bot_worker import BotWorker
 from core.threads_engine import ThreadsEngine
 from core.threads_worker import ThreadsWorker
+from core.threads_publisher import publish_one_threads_post
+from core.hot_film_publisher import publish_hot_film, resume_hot_film, resolve_hot_film_platform
+from core.comment_image import save_comment_image, selected_comment_image, comment_image_info, clear_comment_image
+from core.composer_probe import check_composers, check_comment_composer
 from core.x_engine import XEngine
 from core.x_worker import XWorker
 from core.telegram_notifier import TelegramNotifier
@@ -43,6 +53,14 @@ class DesktopAPI:
         self.threads_live_status = "Hệ thống Threads sẵn sàng."
         self.threads_countdown_text = ""
         self.threads_worker = ThreadsWorker(ui_callback=self._on_threads_worker_event)
+        self.threads_publish_running = False
+        self.threads_publish_status = ""
+        self.threads_publish_lock = threading.Lock()
+        self.hot_publish_running = False
+        self.hot_publish_status = ""
+        self.hot_publish_lock = threading.Lock()
+        self.composer_check_running = False
+        self.composer_check_status = ""
 
         # X (Twitter) State
         self.x_live_status = "Hệ thống 𝕏 (Twitter) sẵn sàng."
@@ -138,23 +156,36 @@ class DesktopAPI:
 
     def check_login_status(self):
         b = BrowserEngine(headless=True)
-        is_logged = b.check_is_logged_in()
-        b.close()
+        try:
+            is_logged = b.check_is_logged_in()
+        finally:
+            b.close()
+        if is_logged:
+            clear_checkpoint_hold("facebook")
+            self.live_status = "Đã xác nhận phiên Facebook. Có thể tiếp tục."
         return {"is_logged_in": is_logged}
 
     def scan_test(self):
+        if self.composer_check_running:
+            return {"success": False, "message": "Đang kiểm tra khung soạn; hãy đợi hoàn tất"}
+        if self.hot_publish_running:
+            return {"success": False, "message": "Đang đăng phim hot; hãy đợi hoàn tất"}
         if self.login_browser:
             self.login_browser.close()
             self.login_browser = None
-        self.worker.scan_only()
-        return True
+        started = self.worker.scan_only()
+        return {"success": bool(started), "message": "Đang quét thử Facebook" if started else "Facebook đang quét hoặc tạm dừng"}
 
     def start_auto(self):
+        if self.composer_check_running:
+            return {"success": False, "message": "Đang kiểm tra khung soạn; hãy đợi hoàn tất"}
+        if self.hot_publish_running:
+            return {"success": False, "message": "Đang đăng phim hot; hãy đợi hoàn tất"}
         if self.login_browser:
             self.login_browser.close()
             self.login_browser = None
-        self.worker.start_auto()
-        return True
+        started = self.worker.start_auto()
+        return {"success": bool(started), "message": "Đã bật tự bình luận Facebook" if started else "Facebook chưa thể bắt đầu; xem trạng thái chi tiết"}
 
     def stop_auto(self):
         self.worker.stop()
@@ -168,12 +199,14 @@ class DesktopAPI:
             logs = self.worker.last_scanned_posts + logs
 
         # Đếm số bình luận hôm nay
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        today_count = sum(1 for l in logs if l.get("status") == "Đã gửi" and str(l.get("created_at", "")).startswith(today_str))
+        today_count = self._today_count("comment_logs")
 
+        hold = get_checkpoint_hold("facebook")
         return {
             "is_auto_running": self.worker.is_running,
-            "live_status": self.live_status,
+            "scan_running": self.worker.scan_running,
+            "live_status": f"Tạm dừng Facebook: {hold['reason']}. Đăng nhập rồi bấm Kiểm tra đăng nhập." if hold else self.live_status,
+            "checkpoint_hold": hold,
             "countdown": self.countdown_text,
             "logs": logs,
             "today_count": today_count
@@ -184,11 +217,24 @@ class DesktopAPI:
         return True
 
     def send_manual_comment(self, post_url, comment_text):
+        error = self._manual_comment_error("facebook", "comment_logs", "daily_limit", post_url, comment_text)
+        if error:
+            return {"success": False, "message": error}
+        image_path = selected_comment_image()
         b = BrowserEngine(headless=False)
-        success, msg = b.comment_on_post(post_url, comment_text)
-        b.close()
+        try:
+            switched, msg = b.switch_to_fanpage(get_selected_fanpage())
+            success, msg = b.comment_on_post(post_url, comment_text, image_path=image_path) if switched else (False, msg)
+        except Exception as exc:
+            success, msg = False, str(exc)
+        finally:
+            b.close()
+        if is_checkpoint_message(msg):
+            set_checkpoint_hold("facebook", msg)
         if success:
-            log_comment(post_url, "Bình luận thủ công", comment_text, "Fanpage", "Đã gửi")
+            log_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", "Fanpage", "Đã gửi")
+        elif "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower():
+            log_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", "Fanpage", "Cần kiểm tra", msg)
         return {"success": success, "message": msg}
 
     def add_target_url(self, url):
@@ -220,20 +266,54 @@ class DesktopAPI:
         return True
 
     def check_threads_login_status(self):
-        if ThreadsEngine.check_cookie_login():
-            return {"is_logged_in": True}
         engine = ThreadsEngine(headless=True)
-        is_logged = engine.check_is_logged_in()
-        engine.close()
+        try:
+            is_logged = engine.check_is_logged_in()
+        except Exception:
+            is_logged = False
+        finally:
+            engine.close()
+        if is_logged:
+            clear_checkpoint_hold("threads")
+            self.threads_live_status = "Đã xác nhận phiên Threads. Có thể tiếp tục."
         return {"is_logged_in": is_logged}
 
     def scan_threads_test(self):
-        self.threads_worker.scan_only()
-        return True
+        if self.composer_check_running:
+            return {"success": False, "message": "Đang kiểm tra khung soạn; hãy đợi hoàn tất"}
+        if self.hot_publish_running:
+            return {"success": False, "message": "Đang đăng phim hot; hãy đợi hoàn tất"}
+        started = self.threads_worker.scan_only()
+        return {"success": bool(started), "message": "Đang quét thử Threads" if started else "Threads đang quét hoặc tạm dừng"}
 
     def start_threads_auto(self):
-        self.threads_worker.start_auto()
-        return True
+        if self.threads_publish_running or self.hot_publish_running or self.composer_check_running:
+            return {"success": False, "message": "Đang đăng một bài Threads; hãy đợi hoàn tất"}
+        started = self.threads_worker.start_auto()
+        return {"success": bool(started), "message": "Đã bật tự bình luận Threads" if started else "Threads chưa thể bắt đầu; xem trạng thái chi tiết"}
+
+    def publish_threads_from_flexphim(self):
+        with self.threads_publish_lock:
+            if self.threads_publish_running or self.hot_publish_running or self.composer_check_running or self.threads_worker.is_running or self.threads_worker.scan_running:
+                return {"success": False, "message": "Threads đang có tác vụ khác chạy"}
+            if get_checkpoint_hold("threads"):
+                return {"success": False, "message": "Threads đang tạm dừng để xác minh đăng nhập"}
+            if not get_setting("gemini_api_key", "").strip():
+                return {"success": False, "message": "Cần Gemini API key để viết caption"}
+            self.threads_publish_running = True
+            self.threads_publish_status = "Đang chọn phim và ảnh từ FlexPhim..."
+
+        def job():
+            try:
+                result = publish_one_threads_post()
+                self.threads_publish_status = result.get("message", "Đã hoàn tất")
+            except Exception as exc:
+                self.threads_publish_status = f"Không thể đăng: {exc}"
+            finally:
+                self.threads_publish_running = False
+
+        threading.Thread(target=job, daemon=True).start()
+        return {"success": True, "message": "Đã bắt đầu tạo và đăng một bài Threads"}
 
     def stop_threads_auto(self):
         self.threads_worker.stop()
@@ -243,22 +323,155 @@ class DesktopAPI:
         logs = get_recent_threads_logs(limit=40)
         if self.threads_worker.last_scanned_posts:
             logs = self.threads_worker.last_scanned_posts + logs
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        today_count = sum(1 for l in logs if l.get("status") == "Đã gửi" and str(l.get("created_at", "")).startswith(today_str))
+        today_count = self._today_count("threads_comment_logs")
+        hold = get_checkpoint_hold("threads")
         return {
             "is_auto_running": self.threads_worker.is_running,
-            "live_status": self.threads_live_status,
+            "scan_running": self.threads_worker.scan_running,
+            "live_status": f"Tạm dừng Threads: {hold['reason']}. Đăng nhập rồi bấm Kiểm tra đăng nhập." if hold else self.threads_live_status,
+            "checkpoint_hold": hold,
+            "publish_running": self.threads_publish_running,
+            "publish_status": self.threads_publish_status,
+            "published_posts": recent_threads_posts(5),
+            "hot_publish_running": self.hot_publish_running,
+            "hot_publish_status": self.hot_publish_status,
+            "hot_published_posts": recent_hot_posts(40),
+            "composer_check_running": self.composer_check_running,
+            "composer_check_status": self.composer_check_status,
             "countdown": self.threads_countdown_text,
             "logs": logs,
             "today_count": today_count
         }
 
+    def start_hot_film_post(self, platforms):
+        selected = tuple(dict.fromkeys(platforms)) if isinstance(platforms, list) else ()
+        if not selected or any(platform not in {"facebook", "threads", "x"} for platform in selected):
+            return {"success": False, "message": "Hãy chọn ít nhất một nền tảng hợp lệ"}
+        with self.hot_publish_lock:
+            if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
+                return {"success": False, "message": "Đang có lượt đăng phim khác"}
+            running = {"facebook": self.worker, "threads": self.threads_worker, "x": self.x_worker}
+            if any(running[platform].is_running or getattr(running[platform], "scan_running", False) for platform in selected):
+                return {"success": False, "message": "Hãy dừng bot bình luận trên các nền tảng đã chọn"}
+            if not get_setting("gemini_api_key", "").strip():
+                return {"success": False, "message": "Cần Gemini API key để viết caption"}
+            self.hot_publish_running = True
+            self.hot_publish_status = "Đang kiểm tra phiên đăng nhập và chọn phim hot từ FlexPhim..."
+
+        def job():
+            try:
+                result = publish_hot_film(selected)
+                details = "; ".join(f"{platform}: {item['message']}" for platform, item in result.get("results", {}).items())
+                self.hot_publish_status = result.get("message", "Đã hoàn tất") + (". " + details if details else "")
+            except Exception as exc:
+                self.hot_publish_status = f"Chưa đăng bài: {exc}"
+            finally:
+                self.hot_publish_running = False
+
+        threading.Thread(target=job, daemon=True).start()
+        return {"success": True, "message": "Đã bắt đầu xử lý một phim hot cho các nền tảng đã chọn"}
+
+    def resume_hot_film_post(self, batch_id):
+        rows = hot_batch_rows(batch_id)
+        if not rows:
+            return {"success": False, "message": "Không tìm thấy lượt đăng"}
+        pending = [row["platform"] for row in rows if row["status"] == "Chưa gửi"]
+        if not pending:
+            return {"success": False, "message": "Không có nền tảng nào chờ gửi"}
+        if any(row["status"] in {"Đang gửi", "Cần kiểm tra", "Lỗi"} for row in rows):
+            return {"success": False, "message": "Hãy kiểm tra và xác nhận các nền tảng chưa rõ kết quả trước"}
+        with self.hot_publish_lock:
+            if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
+                return {"success": False, "message": "Đang có lượt đăng phim khác"}
+            workers = {"facebook": self.worker, "threads": self.threads_worker, "x": self.x_worker}
+            if any(workers[platform].is_running or getattr(workers[platform], "scan_running", False) for platform in pending):
+                return {"success": False, "message": "Hãy dừng bot bình luận ở nền tảng cần tiếp tục"}
+            self.hot_publish_running = True
+            self.hot_publish_status = "Đang tiếp tục lượt đăng còn thiếu..."
+
+        def job():
+            try:
+                result = resume_hot_film(batch_id)
+                self.hot_publish_status = result.get("message", "Đã hoàn tất")
+            except Exception as exc:
+                self.hot_publish_status = f"Chưa thể tiếp tục: {exc}"
+            finally:
+                self.hot_publish_running = False
+
+        threading.Thread(target=job, daemon=True).start()
+        return {"success": True, "message": "Đang kiểm tra và tiếp tục các nền tảng chưa gửi"}
+
+    def resolve_hot_film_post(self, batch_id, platform, was_sent):
+        if self.hot_publish_running:
+            return {"success": False, "message": "Hãy đợi lượt đăng hiện tại hoàn tất"}
+        return resolve_hot_film_platform(batch_id, platform, bool(was_sent))
+
+    def start_composer_check(self, platforms):
+        selected = tuple(dict.fromkeys(platforms)) if isinstance(platforms, list) else ()
+        if not selected or any(platform not in {"facebook", "threads", "x"} for platform in selected):
+            return {"success": False, "message": "Hãy chọn nền tảng hợp lệ"}
+        with self.hot_publish_lock:
+            if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
+                return {"success": False, "message": "Đang có tác vụ đăng hoặc kiểm tra khác"}
+            workers = {"facebook": self.worker, "threads": self.threads_worker, "x": self.x_worker}
+            if any(workers[platform].is_running or getattr(workers[platform], "scan_running", False) for platform in selected):
+                return {"success": False, "message": "Hãy dừng bot bình luận ở nền tảng cần kiểm tra"}
+            self.composer_check_running = True
+            self.composer_check_status = "Đang kiểm tra khung soạn và ảnh WebP; sẽ không bấm đăng..."
+
+        def job():
+            try:
+                result = check_composers(selected)
+                details = "; ".join(f"{platform}: {item['message']}" for platform, item in result["results"].items())
+                self.composer_check_status = result["message"] + (". " + details if details else "")
+            except Exception as exc:
+                self.composer_check_status = f"Kiểm tra khung soạn thất bại: {exc}"
+            finally:
+                self.composer_check_running = False
+
+        threading.Thread(target=job, daemon=True).start()
+        return {"success": True, "message": "Đã bắt đầu kiểm tra khung soạn; không đăng bài"}
+
+    def start_comment_composer_check(self, platform, post_url):
+        if platform not in {"facebook", "threads", "x"} or not valid_post_url(post_url, platform):
+            return {"success": False, "message": "Hãy chọn bài viết có URL hợp lệ"}
+        with self.hot_publish_lock:
+            if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
+                return {"success": False, "message": "Đang có tác vụ đăng hoặc kiểm tra khác"}
+            worker = {"facebook": self.worker, "threads": self.threads_worker, "x": self.x_worker}[platform]
+            if worker.is_running or getattr(worker, "scan_running", False):
+                return {"success": False, "message": "Hãy dừng bot tự bình luận trước khi kiểm tra"}
+            self.composer_check_running = True
+            self.composer_check_status = f"Đang kiểm tra khung bình luận {platform}; sẽ không gửi..."
+
+        def job():
+            try:
+                result = check_comment_composer(platform, post_url)
+                self.composer_check_status = result["message"]
+            except Exception as exc:
+                self.composer_check_status = f"Kiểm tra khung bình luận thất bại: {exc}"
+            finally:
+                self.composer_check_running = False
+
+        threading.Thread(target=job, daemon=True).start()
+        return {"success": True, "message": "Đã bắt đầu kiểm tra ảnh bình luận; không gửi"}
+
     def send_threads_manual_comment(self, post_url, comment_text):
+        error = self._manual_comment_error("threads", "threads_comment_logs", "threads_daily_limit", post_url, comment_text)
+        if error:
+            return {"success": False, "message": error}
+        image_path = selected_comment_image()
         engine = ThreadsEngine(headless=False)
-        success, msg = engine.comment_on_thread(post_url, comment_text)
-        engine.close()
+        try:
+            success, msg = engine.comment_on_thread(post_url, comment_text, image_path=image_path)
+        except Exception as exc:
+            success, msg = False, str(exc)
+        finally:
+            engine.close()
+        if is_checkpoint_message(msg):
+            set_checkpoint_hold("threads", msg)
         if success:
-            log_threads_comment(post_url, "Bình luận thủ công", comment_text, status="Đã gửi")
+            log_threads_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", status="Đã gửi")
             if get_setting("telegram_alerts_enabled", "1") == "1" or get_setting("threads_telegram_alerts_enabled", "1") == "1":
                 today_count = self.threads_worker.count_today_comments()
                 daily_limit = int(get_setting("threads_daily_limit", "30"))
@@ -272,6 +485,8 @@ class DesktopAPI:
                     today_count=today_count,
                     daily_limit=daily_limit
                 )
+        elif "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower():
+            log_threads_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", status="Cần kiểm tra", error=msg)
         return {"success": success, "message": msg}
 
     def test_threads_telegram(self):
@@ -303,18 +518,31 @@ class DesktopAPI:
         return True
 
     def check_x_login_status(self):
-        if XEngine.check_cookie_login():
-            return {"is_logged_in": True}
         engine = XEngine(headless=True)
-        is_logged = engine.check_is_logged_in()
-        engine.close()
+        try:
+            is_logged = engine.check_is_logged_in()
+        except Exception:
+            is_logged = False
+        finally:
+            engine.close()
+        if is_logged:
+            clear_checkpoint_hold("x")
+            self.x_live_status = "Đã xác nhận phiên 𝕏. Có thể tiếp tục."
         return {"is_logged_in": is_logged}
 
     def scan_x_test(self):
+        if self.composer_check_running:
+            return {"success": False, "message": "Đang kiểm tra khung soạn; hãy đợi hoàn tất"}
+        if self.hot_publish_running:
+            return {"success": False, "message": "Đang đăng phim hot; hãy đợi hoàn tất"}
         self.x_worker.scan_only()
         return True
 
     def start_x_auto(self):
+        if self.composer_check_running:
+            return {"success": False, "message": "Đang kiểm tra khung soạn; hãy đợi hoàn tất"}
+        if self.hot_publish_running:
+            return {"success": False, "message": "Đang đăng phim hot; hãy đợi hoàn tất"}
         self.x_worker.start_auto()
         return True
 
@@ -326,22 +554,33 @@ class DesktopAPI:
         logs = get_recent_x_logs(limit=40)
         if self.x_worker.last_scanned_posts:
             logs = self.x_worker.last_scanned_posts + logs
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        today_count = sum(1 for l in logs if l.get("status") == "Đã gửi" and str(l.get("created_at", "")).startswith(today_str))
+        today_count = self._today_count("x_comment_logs")
+        hold = get_checkpoint_hold("x")
         return {
             "is_auto_running": self.x_worker.is_running,
-            "live_status": self.x_live_status,
+            "live_status": f"Tạm dừng 𝕏: {hold['reason']}. Đăng nhập rồi bấm Kiểm tra đăng nhập." if hold else self.x_live_status,
+            "checkpoint_hold": hold,
             "countdown": self.x_countdown_text,
             "logs": logs,
             "today_count": today_count
         }
 
     def send_x_manual_comment(self, post_url, comment_text):
+        error = self._manual_comment_error("x", "x_comment_logs", "x_daily_limit", post_url, comment_text)
+        if error:
+            return {"success": False, "message": error}
+        image_path = selected_comment_image()
         engine = XEngine(headless=False)
-        success, msg = engine.comment_on_tweet(post_url, comment_text)
-        engine.close()
+        try:
+            success, msg = engine.comment_on_tweet(post_url, comment_text, image_path=image_path)
+        except Exception as exc:
+            success, msg = False, str(exc)
+        finally:
+            engine.close()
+        if is_checkpoint_message(msg):
+            set_checkpoint_hold("x", msg)
         if success:
-            log_x_comment(post_url, "Bình luận thủ công", comment_text, status="Đã gửi")
+            log_x_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", status="Đã gửi")
             if get_setting("telegram_alerts_enabled", "1") == "1" or get_setting("x_telegram_alerts_enabled", "1") == "1":
                 today_count = self.x_worker.count_today_comments()
                 daily_limit = int(get_setting("x_daily_limit", "100"))
@@ -355,6 +594,8 @@ class DesktopAPI:
                     today_count=today_count,
                     daily_limit=daily_limit
                 )
+        elif "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower():
+            log_x_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", status="Cần kiểm tra", error=msg)
         return {"success": success, "message": msg}
 
     def test_x_telegram(self):
@@ -374,6 +615,73 @@ class DesktopAPI:
     def export_x_csv(self):
         path = export_x_logs_to_csv()
         return {"success": True, "path": path}
+
+    @staticmethod
+    def _today_count(table):
+        today = datetime.now().date()
+        return count_sent_comments(table, str(today), str(today + timedelta(days=1)))
+
+    def _manual_comment_error(self, platform, table, limit_key, post_url, comment_text):
+        if self.composer_check_running:
+            return "Đang kiểm tra khung soạn; hãy đợi hoàn tất"
+        if self.hot_publish_running:
+            return "Đang đăng phim hot; hãy đợi tác vụ hoàn tất"
+        if get_checkpoint_hold(platform):
+            return "Tài khoản đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập."
+        if platform == "threads" and self.threads_publish_running:
+            return "Đang đăng một bài Threads; hãy đợi hoàn tất"
+        if not valid_post_url(post_url, platform):
+            return "URL bài viết không hợp lệ"
+        running = {"facebook": self.worker, "threads": self.threads_worker, "x": self.x_worker}[platform]
+        if running.is_running or getattr(running, "scan_running", False):
+            return "Hãy dừng chế độ tự động trước khi gửi thủ công cùng tài khoản"
+        already_sent = {
+            "facebook": is_post_already_commented,
+            "threads": is_threads_post_already_commented,
+            "x": is_x_post_already_commented,
+        }[platform]
+        if already_sent(post_url):
+            return "Bài này đã gửi hoặc đang cần kiểm tra; tránh gửi trùng"
+        try:
+            image_path = selected_comment_image()
+        except ValueError as exc:
+            return str(exc)
+        if not comment_text.strip() and not image_path:
+            return "Cần nhập nội dung hoặc tải ảnh bình luận"
+        if comment_text.strip():
+            error = comment_quality_error(comment_text, recent_sent_comments(table))
+            if error:
+                return error
+        if self._today_count(table) >= int(get_setting(limit_key, "25")):
+            return "Đã đạt giới hạn bình luận trong ngày"
+        if platform == "x":
+            hourly_limit = int(get_setting("x_hourly_limit", "15"))
+            if hourly_limit > 0 and self.x_worker.count_past_hour_comments() >= hourly_limit:
+                return "Đã đạt giới hạn bình luận trong 60 phút"
+        return ""
+
+    def upload_comment_image(self, data_url):
+        try:
+            return {"success": True, **save_comment_image(data_url)}
+        except ValueError as exc:
+            return {"success": False, "message": str(exc)}
+
+    def get_comment_image_info(self):
+        return comment_image_info()
+
+    def remove_comment_image(self):
+        return clear_comment_image()
+
+    def resolve_review(self, platform, log_id, was_sent):
+        table = {
+            "facebook": "comment_logs",
+            "threads": "threads_comment_logs",
+            "x": "x_comment_logs",
+        }.get(platform)
+        if not table:
+            return {"success": False, "message": "Nền tảng không hợp lệ"}
+        success = resolve_comment_review(table, log_id, bool(was_sent))
+        return {"success": success, "message": "Đã cập nhật kết quả kiểm tra" if success else "Bản ghi không còn cần kiểm tra"}
 
 def main():
     # 1. Khởi tạo cơ sở dữ liệu SQLite

@@ -60,15 +60,16 @@ async function loadConfig() {
       if (document.getElementById('inputActiveStart')) document.getElementById('inputActiveStart').value = settings.active_start || '08:00';
       if (document.getElementById('inputActiveEnd')) document.getElementById('inputActiveEnd').value = settings.active_end || '23:00';
       if (document.getElementById('inputTargetGroup')) document.getElementById('inputTargetGroup').value = settings.target_group_url || '';
-      if (document.getElementById('inputAutoLike')) document.getElementById('inputAutoLike').checked = (settings.auto_like_enabled !== '0');
+      if (document.getElementById('inputAutoLike')) document.getElementById('inputAutoLike').checked = (settings.auto_like_enabled === '1');
       
       // Cấu hình mở rộng mới
       if (document.getElementById('inputBlacklist')) document.getElementById('inputBlacklist').value = settings.blacklist_keywords || '';
       if (document.getElementById('inputBlockedAuthors')) document.getElementById('inputBlockedAuthors').value = settings.blocked_authors || 'chợ phim, to phim, tô phim, sofaflix, chophim, tophim, sofa flix, mâm phim, mamphim, vườn phim, vuonphim';
-      if (document.getElementById('selectCommentMode')) document.getElementById('selectCommentMode').value = settings.comment_mode || 'both';
+      if (document.getElementById('selectCommentMode')) document.getElementById('selectCommentMode').value = 'post';
       if (document.getElementById('selectMaxPostAge')) document.getElementById('selectMaxPostAge').value = settings.max_post_age_hours || '24';
       if (document.getElementById('inputFanpageRotation')) document.getElementById('inputFanpageRotation').value = settings.fanpage_rotation_list || 'Flex Phim';
-      if (document.getElementById('selectRotateThreshold')) document.getElementById('selectRotateThreshold').value = settings.rotate_every_n_comments || '5';
+      if (document.getElementById('selectRotateThreshold')) document.getElementById('selectRotateThreshold').value = settings.rotate_every_n_comments || '0';
+      if (document.getElementById('selectInterval')) document.getElementById('selectInterval').value = settings.scan_interval || '10';
       if (document.getElementById('inputTelegramToken')) document.getElementById('inputTelegramToken').value = settings.telegram_bot_token || '';
       if (document.getElementById('inputTelegramChatId')) document.getElementById('inputTelegramChatId').value = settings.telegram_chat_id || '';
       if (document.getElementById('inputTelegramAlerts')) document.getElementById('inputTelegramAlerts').checked = (settings.telegram_alerts_enabled === '1');
@@ -77,14 +78,14 @@ async function loadConfig() {
 
       // Cấu hình Proxy và 4 vũ khí tối ưu
       if (document.getElementById('inputProxy')) document.getElementById('inputProxy').value = settings.proxy_string || '';
-      if (document.getElementById('inputLinkCloak')) document.getElementById('inputLinkCloak').checked = (settings.link_cloaking_enabled !== '0');
+      if (document.getElementById('inputLinkCloak')) document.getElementById('inputLinkCloak').checked = (settings.link_cloaking_enabled === '1');
       if (document.getElementById('inputGeminiVision')) document.getElementById('inputGeminiVision').checked = (settings.gemini_vision_enabled !== '0');
-      if (document.getElementById('inputWarmup')) document.getElementById('inputWarmup').checked = (settings.warmup_enabled !== '0');
-      if (document.getElementById('inputFallbackGeneral')) document.getElementById('inputFallbackGeneral').checked = (settings.fallback_to_general_posts !== '0');
+      if (document.getElementById('inputWarmup')) document.getElementById('inputWarmup').checked = (settings.warmup_enabled === '1');
+      if (document.getElementById('inputFallbackGeneral')) document.getElementById('inputFallbackGeneral').checked = (settings.fallback_to_general_posts === '1');
 
       // Cấu hình Threads
       if (document.getElementById('inputThreadsKeywords')) document.getElementById('inputThreadsKeywords').value = settings.threads_keywords || 'phim, review phim, web phim, netflix, cày phim, mọt phim, phim bộ';
-      if (document.getElementById('selectThreadsInterval')) document.getElementById('selectThreadsInterval').value = settings.threads_scan_interval || '2';
+      if (document.getElementById('selectThreadsInterval')) document.getElementById('selectThreadsInterval').value = settings.threads_scan_interval || '10';
 
       // Cấu hình X (Twitter)
       if (document.getElementById('inputXKeywords')) document.getElementById('inputXKeywords').value = settings.x_keywords || 'trend, drama, hot, showbiz, hóng, hài hước, meme, netflix, phim, anime, idol, bóng đá, việt nam';
@@ -96,7 +97,7 @@ async function loadConfig() {
       updateXTelegramUI(settings.x_telegram_alerts_enabled !== '0');
 
       // Cấu hình Anti-Ban X (Twitter)
-      if (document.getElementById('inputXCheckpointProtect')) document.getElementById('inputXCheckpointProtect').checked = (settings.x_checkpoint_protection !== '0');
+      if (document.getElementById('inputXCheckpointProtect')) document.getElementById('inputXCheckpointProtect').checked = true;
       if (document.getElementById('inputXWarmup')) document.getElementById('inputXWarmup').checked = (settings.x_warmup_enabled !== '0');
       if (document.getElementById('inputXHumanDwell')) document.getElementById('inputXHumanDwell').checked = (settings.x_human_dwell_enabled !== '0');
       if (document.getElementById('inputXAntiDuplicate')) document.getElementById('inputXAntiDuplicate').checked = (settings.x_anti_duplicate_enabled !== '0');
@@ -117,10 +118,6 @@ async function loadConfig() {
 
       // Update preview lines in newsfeed
       renderSpintaxPreview(settings.spintax_samples || '');
-
-      // Tự động kiểm tra trạng thái đăng nhập nhanh
-      setTimeout(() => checkThreadsLoginStatus(), 800);
-      setTimeout(() => checkXLoginStatus(), 1200);
 
       // Tải danh sách Fanpage đã kết nối
       await loadFanpages();
@@ -144,7 +141,7 @@ async function loadFanpages() {
       if (selectAccount && pages.length > 0) {
         selectAccount.innerHTML = pages.map(p => `
           <option value="${escapeHtml(p.page_name)}" ${p.page_name === selected ? 'selected' : ''}>
-            ${escapeHtml(p.page_name)} (Đã kết nối)
+            ${escapeHtml(p.page_name)} (Đã lưu)
           </option>
         `).join('');
       }
@@ -287,7 +284,7 @@ async function saveAllSettings() {
     fallback_to_general_posts: (document.getElementById('inputFallbackGeneral') && document.getElementById('inputFallbackGeneral').checked) ? '1' : '0',
     blocked_authors: document.getElementById('inputBlockedAuthors') ? document.getElementById('inputBlockedAuthors').value : '',
     // Cấu hình Anti-Ban X
-    x_checkpoint_protection: (document.getElementById('inputXCheckpointProtect') && document.getElementById('inputXCheckpointProtect').checked) ? '1' : '0',
+    x_checkpoint_protection: '1',
     x_warmup_enabled: (document.getElementById('inputXWarmup') && document.getElementById('inputXWarmup').checked) ? '1' : '0',
     x_human_dwell_enabled: (document.getElementById('inputXHumanDwell') && document.getElementById('inputXHumanDwell').checked) ? '1' : '0',
     x_anti_duplicate_enabled: (document.getElementById('inputXAntiDuplicate') && document.getElementById('inputXAntiDuplicate').checked) ? '1' : '0',
@@ -362,13 +359,13 @@ async function saveAISettings() {
 
 // Actions
 async function runScanOnly() {
-  showToast("Đang bắt đầu quét thử Newsfeed...");
-  await window.pywebview.api.scan_test();
+  const result = await window.pywebview.api.scan_test();
+  showToast(result.message, !result.success);
 }
 
 async function toggleAutoComment() {
-  showToast("Đang bật chế độ tự động bình luận...");
-  await window.pywebview.api.start_auto();
+  const result = await window.pywebview.api.start_auto();
+  showToast(result.message, !result.success);
 }
 
 async function stopAutoComment() {
@@ -385,16 +382,23 @@ async function checkLoginStatus() {
   const indicator = document.getElementById('loginStatusIndicator');
   indicator.innerText = "Đang kiểm tra...";
   const res = await window.pywebview.api.check_login_status();
+  const footerText = document.getElementById('footerLoginText');
+  const footerDot = document.getElementById('footerLoginDot');
   if (res.is_logged_in) {
     indicator.innerHTML = '<span class="text-emerald-400 font-semibold">● Đã đăng nhập Facebook</span>';
+    if (footerText) footerText.innerText = 'Đã đăng nhập Facebook';
+    if (footerDot) footerDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block';
   } else {
     indicator.innerHTML = '<span class="text-amber-400 font-semibold">● Chưa đăng nhập. Hãy bấm mở trình duyệt để đăng nhập.</span>';
+    if (footerText) footerText.innerText = 'Chưa đăng nhập Facebook';
+    if (footerDot) footerDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400 inline-block';
   }
 }
 
 function updateInterval(val) {
-  window.pywebview.api.set_setting("scan_interval", val);
-  showToast(`Đã đổi tần suất quét mỗi ${val} phút`);
+  const minutes = Math.max(10, Number.parseInt(val, 10) || 10);
+  window.pywebview.api.set_setting("scan_interval", String(minutes));
+  showToast(`Đã đổi tần suất quét mỗi ${minutes} phút`);
 }
 
 function updateFeedSource(val) {
@@ -444,6 +448,94 @@ function selectPostRow(index) {
 
   document.getElementById('selectedPostSnippet').innerText = post.post_snippet || post.content || 'Nội dung bài viết...';
   document.getElementById('selectedCommentText').value = post.comment_content || post.predicted_comment || '';
+  updateReviewActions('facebook', post);
+}
+
+function updateReviewActions(platform, post) {
+  const ids = {
+    facebook: ['fbReviewActions', 'fbManualSendButton'],
+    threads: ['threadsReviewActions', 'threadsManualSendButton'],
+    x: ['xReviewActions', 'xManualSendButton']
+  }[platform];
+  const reviewPanel = document.getElementById(ids[0]);
+  const sendButton = document.getElementById(ids[1]);
+  const needsReview = post.status === 'Cần kiểm tra' && Number.isInteger(post.id);
+  if (reviewPanel) reviewPanel.classList.toggle('hidden', !needsReview);
+  if (sendButton) sendButton.disabled = needsReview || post.status === 'Đã gửi';
+}
+
+async function resolveSelectedReview(platform, wasSent) {
+  const post = {facebook: selectedPost, threads: selectedThreadsPost, x: selectedXPost}[platform];
+  if (!post || post.status !== 'Cần kiểm tra' || !Number.isInteger(post.id)) return;
+  const result = await window.pywebview.api.resolve_review(platform, post.id, wasSent);
+  if (!result.success) {
+    showToast(result.message, true);
+    return;
+  }
+  post.status = wasSent ? 'Đã gửi' : 'Lỗi';
+  updateReviewActions(platform, post);
+  showToast('Đã cập nhật kết quả kiểm tra thủ công.');
+  if (platform === 'facebook') await pollBackendState();
+  else if (platform === 'threads') await pollThreadsBackendState();
+  else await pollXBackendState();
+}
+
+let commentImageEnabled = false;
+
+function displayCommentImage(info) {
+  commentImageEnabled = !!(info && info.enabled);
+  const status = document.getElementById('commentImageStatus');
+  const preview = document.getElementById('commentImagePreview');
+  if (status) status.textContent = info && info.error ? info.error :
+    (commentImageEnabled ? `Đang dùng ảnh: ${info.name}` : 'Chưa chọn ảnh.');
+  if (preview) {
+    preview.src = commentImageEnabled && info.preview ? info.preview : '';
+    preview.classList.toggle('hidden', !preview.src);
+  }
+  document.querySelectorAll('.comment-image-active-status').forEach(el => {
+    el.textContent = commentImageEnabled ? `Sẽ đính kèm ảnh: ${info.name}` : 'Bình luận bằng chữ.';
+  });
+}
+
+async function loadCommentImageInfo() {
+  try {
+    displayCommentImage(await window.pywebview.api.get_comment_image_info());
+  } catch (error) {
+    showToast(`Không đọc được ảnh bình luận: ${error}`, true);
+  }
+}
+
+async function uploadCommentImage(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024) {
+    showToast('Chỉ nhận PNG, JPG hoặc WebP tối đa 8 MB', true);
+    input.value = '';
+    return;
+  }
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const result = await window.pywebview.api.upload_comment_image(dataUrl);
+    if (!result.success) throw new Error(result.message);
+    displayCommentImage({...result, preview: dataUrl});
+    showToast('Đã chọn ảnh cho bình luận thủ công và tự động');
+  } catch (error) {
+    showToast(`Không tải được ảnh: ${error}`, true);
+  } finally {
+    input.value = '';
+  }
+}
+
+async function removeCommentImage() {
+  await window.pywebview.api.remove_comment_image();
+  displayCommentImage({enabled: false});
+  document.getElementById('commentImageInput').value = '';
+  showToast('Đã bỏ ảnh bình luận');
 }
 
 function openOriginalUrl() {
@@ -460,8 +552,8 @@ async function sendManualComment() {
     return;
   }
   const commentText = document.getElementById('selectedCommentText').value;
-  if (!commentText.trim()) {
-    showToast("Nội dung bình luận không được để trống", true);
+  if (!commentText.trim() && !commentImageEnabled) {
+    showToast("Hãy nhập nội dung hoặc tải ảnh bình luận", true);
     return;
   }
   showToast("Đang gửi bình luận...");
@@ -492,6 +584,11 @@ async function pollBackendState() {
       // Auto comment state badge
       const autoPill = document.getElementById('autoStatusPill');
       const btnAutoToggle = document.getElementById('btnAutoToggle');
+      const fbScanButton = document.getElementById('btnFbScanOnly');
+      if (fbScanButton) {
+        fbScanButton.disabled = !!state.scan_running || !!state.is_auto_running;
+        fbScanButton.innerText = state.scan_running ? 'Đang quét thử...' : 'Quét thử - chưa gửi';
+      }
       const sidebarFbBadge = document.getElementById('sidebarFbRunningBadge');
       if (state.is_auto_running) {
         autoPill.innerText = 'Đã bật';
@@ -515,7 +612,7 @@ async function pollBackendState() {
 
       // Update counters
       if (document.getElementById('totalCommentedBadge')) {
-        document.getElementById('totalCommentedBadge').innerText = `${currentLogs.length} bài viết`;
+        document.getElementById('totalCommentedBadge').innerText = `${currentLogs.length} mục gần đây`;
       }
       if (document.getElementById('statTodayCount')) {
         document.getElementById('statTodayCount').innerText = state.today_count || '0';
@@ -547,6 +644,10 @@ function renderLogsTable(logs) {
       statusClass = "bg-emerald-950 text-emerald-400 border-emerald-800";
     } else if (log.status === 'Lỗi') {
       statusClass = "bg-red-950 text-red-400 border-red-800";
+    } else if (log.status === 'Bỏ qua') {
+      statusClass = "bg-slate-800 text-slate-300 border-slate-600";
+    } else if (log.status === 'Cần kiểm tra' || log.status === 'Checkpoint') {
+      statusClass = "bg-amber-950 text-amber-300 border-amber-700";
     } else if (log.status.includes('Quét thử')) {
       statusClass = "bg-amber-950 text-amber-300 border-amber-800";
     }
@@ -554,15 +655,17 @@ function renderLogsTable(logs) {
     return `
       <tr onclick="selectPostRow(${index})" class="hover:bg-dark-hover cursor-pointer transition border-b border-dark-border/40">
         <td class="py-2.5 px-3 max-w-[220px] truncate text-slate-300 font-medium">
-          ${escapeHtml(log.post_snippet || log.content || 'Bài viết Facebook')}
+          <div class="truncate">${escapeHtml(log.post_snippet || log.content || 'Bài viết Facebook')}</div>
+          ${log.author || log.posted_at ? `<div class="truncate text-xs text-slate-500">${escapeHtml([log.author, log.posted_at].filter(Boolean).join(' · '))}</div>` : ''}
         </td>
         <td class="py-2.5 px-3 max-w-[260px] truncate text-slate-400 font-sans">
           ${escapeHtml(log.comment_content || log.predicted_comment || '')}
         </td>
         <td class="py-2.5 px-3 text-right">
-          <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusClass}">
+          <span title="${escapeHtml(log.error_message || '')}" class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusClass}">
             ${escapeHtml(log.status)}
           </span>
+          ${log.error_message ? `<div class="text-[10px] text-slate-500 truncate max-w-[150px]" title="${escapeHtml(log.error_message)}">${escapeHtml(log.error_message)}</div>` : ''}
         </td>
       </tr>
     `;
@@ -572,6 +675,7 @@ function renderLogsTable(logs) {
 // Window ready initialization
 window.addEventListener('pywebviewready', () => {
   loadConfig();
+  loadCommentImageInfo();
   // Poll state every 1.5 seconds
   setInterval(() => {
     pollBackendState();
@@ -590,8 +694,9 @@ function saveThreadsKeywords(val) {
 
 function updateThreadsInterval(val) {
   if (window.pywebview && window.pywebview.api) {
-    window.pywebview.api.set_setting("threads_scan_interval", val);
-    showToast(`Đã đổi tần suất cào Threads: ${val} phút`);
+    const minutes = Math.max(10, Number.parseInt(val, 10) || 10);
+    window.pywebview.api.set_setting("threads_scan_interval", String(minutes));
+    showToast(`Đã đổi tần suất cào Threads: ${minutes} phút`);
   }
 }
 
@@ -660,13 +765,110 @@ function updateThreadsTelegramUI(enabled) {
 }
 
 async function runThreadsScanOnly() {
-  showToast("Đang cào thử bài viết phim trên Threads...");
-  await window.pywebview.api.scan_threads_test();
+  const result = await window.pywebview.api.scan_threads_test();
+  showToast(result.message, !result.success);
+}
+
+async function publishThreadsFilmOnce() {
+  const button = document.getElementById('btnThreadsPublishFilm');
+  if (button) button.disabled = true;
+  try {
+    const result = await window.pywebview.api.publish_threads_from_flexphim();
+    showToast(result.message || 'Không thể bắt đầu đăng bài', !result.success);
+  } catch (err) {
+    showToast('Không thể bắt đầu đăng bài Threads', true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function publishHotFilmOnce() {
+  const platforms = [
+    ['hotPostFacebook', 'facebook'],
+    ['hotPostThreads', 'threads'],
+    ['hotPostX', 'x'],
+  ].filter(([id]) => document.getElementById(id)?.checked).map(([, name]) => name);
+  if (!platforms.length) {
+    showToast('Hãy chọn ít nhất một nền tảng', true);
+    return;
+  }
+  const button = document.getElementById('btnHotFilmPublish');
+  if (button) button.disabled = true;
+  try {
+    const result = await window.pywebview.api.start_hot_film_post(platforms);
+    showToast(result.message || 'Không thể bắt đầu', !result.success);
+  } catch (err) {
+    showToast('Không thể bắt đầu đăng phim hot', true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function checkSelectedComposers() {
+  const platforms = [
+    ['hotPostFacebook', 'facebook'], ['hotPostThreads', 'threads'], ['hotPostX', 'x'],
+  ].filter(([id]) => document.getElementById(id)?.checked).map(([, name]) => name);
+  if (!platforms.length) return showToast('Hãy chọn ít nhất một nền tảng', true);
+  const result = await window.pywebview.api.start_composer_check(platforms);
+  showToast(result.message, !result.success);
+}
+
+async function checkCommentComposer(platform) {
+  const post = {facebook: selectedPost, threads: selectedThreadsPost, x: selectedXPost}[platform];
+  if (!post || !post.post_url) return showToast('Hãy chọn một bài viết trước', true);
+  const result = await window.pywebview.api.start_comment_composer_check(platform, post.post_url);
+  showToast(result.message, !result.success);
+}
+
+let lastComposerCheckStatus = '';
+
+async function resolveHotFilmPlatform(batchId, platform, wasSent) {
+  const result = await window.pywebview.api.resolve_hot_film_post(batchId, platform, wasSent);
+  showToast(result.message, !result.success);
+  await pollThreadsBackendState();
+}
+
+async function resumeHotFilmBatch(batchId) {
+  const result = await window.pywebview.api.resume_hot_film_post(batchId);
+  showToast(result.message, !result.success);
+  await pollThreadsBackendState();
+}
+
+function renderHotFilmBatches(rows, running) {
+  const target = document.getElementById('hotFilmBatchList');
+  if (!target) return;
+  const groups = new Map();
+  for (const row of rows || []) {
+    if (!/^[a-f0-9]{32}$/.test(row.batch_id || '')) continue;
+    if (!['facebook', 'threads', 'x'].includes(row.platform)) continue;
+    if (!groups.has(row.batch_id)) groups.set(row.batch_id, []);
+    groups.get(row.batch_id).push(row);
+  }
+  target.innerHTML = [...groups.entries()].slice(0, 5).map(([batchId, entries]) => {
+    const unresolved = entries.some(row => ['Đang gửi', 'Cần kiểm tra', 'Lỗi'].includes(row.status));
+    const canResume = !running && !unresolved && entries.some(row => row.status === 'Chưa gửi');
+    const statusRows = entries.map(row => {
+      const platform = {facebook: 'Facebook', threads: 'Threads', x: 'X'}[row.platform] || row.platform;
+      const review = ['Đang gửi', 'Cần kiểm tra', 'Lỗi'].includes(row.status) && !running;
+      return `<div class="flex flex-wrap items-center gap-2 py-1 border-t border-dark-border/60">
+        <span class="min-w-24 font-semibold text-slate-200">${escapeHtml(platform)}</span>
+        <span class="text-slate-400">${escapeHtml(row.status)}</span>
+        ${row.error_message ? `<span class="text-amber-300">${escapeHtml(row.error_message)}</span>` : ''}
+        ${review ? `<button onclick="resolveHotFilmPlatform('${batchId}','${row.platform}',true)" class="rounded bg-[#3c604f] px-2 py-1">Đã đăng</button>
+          <button onclick="resolveHotFilmPlatform('${batchId}','${row.platform}',false)" class="rounded bg-[#66483e] px-2 py-1">Chưa đăng</button>` : ''}
+      </div>`;
+    }).join('');
+    return `<div class="rounded-lg border border-dark-border bg-dark-card p-3 space-y-1">
+      <div class="flex items-center justify-between gap-2"><strong class="text-slate-100">${escapeHtml(entries[0].film_title)}</strong>
+      ${canResume ? `<button onclick="resumeHotFilmBatch('${batchId}')" class="rounded bg-[#274054] px-3 py-1.5 text-white">Tiếp tục phần chưa gửi</button>` : ''}</div>
+      <p class="text-slate-500">${escapeHtml(entries[0].caption)}</p>${statusRows}
+    </div>`;
+  }).join('');
 }
 
 async function toggleThreadsAutoComment() {
-  showToast("Đang khởi động Threads Auto Bot...");
-  await window.pywebview.api.start_threads_auto();
+  const result = await window.pywebview.api.start_threads_auto();
+  showToast(result.message, !result.success);
 }
 
 async function stopThreadsAutoComment() {
@@ -702,6 +904,7 @@ function selectThreadsPostRow(index) {
 
   const cmtEl = document.getElementById('selectedThreadsCommentText');
   if (cmtEl) cmtEl.value = post.comment_content || post.predicted_comment || '';
+  updateReviewActions('threads', post);
 }
 
 function openOriginalThreadsUrl() {
@@ -718,8 +921,8 @@ async function sendThreadsManualComment() {
     return;
   }
   const commentText = document.getElementById('selectedThreadsCommentText').value;
-  if (!commentText.trim()) {
-    showToast("Nội dung bình luận không được để trống", true);
+  if (!commentText.trim() && !commentImageEnabled) {
+    showToast("Hãy nhập nội dung hoặc tải ảnh bình luận", true);
     return;
   }
   showToast("Đang gửi bình luận vào Threads...");
@@ -736,6 +939,44 @@ async function pollThreadsBackendState() {
   try {
     const state = await window.pywebview.api.get_threads_state();
     if (state) {
+      const threadsScanButton = document.getElementById('btnThreadsScanOnly');
+      if (threadsScanButton) {
+        threadsScanButton.disabled = !!state.scan_running || !!state.is_auto_running;
+        threadsScanButton.innerText = state.scan_running ? 'Đang quét thử...' : 'Cào thử - chưa gửi';
+      }
+      const publishButton = document.getElementById('btnThreadsPublishFilm');
+      if (publishButton) {
+        publishButton.disabled = !!state.publish_running || !!state.is_auto_running || !!state.checkpoint_hold;
+        publishButton.innerText = state.publish_running ? 'Đang tạo & đăng...' : 'Đăng 1 phim mới lên Threads';
+      }
+      const publishInfo = document.getElementById('threadsPublishInfo');
+      if (publishInfo) {
+        const latest = (state.published_posts || [])[0];
+        publishInfo.innerText = state.publish_status || (latest
+          ? `${latest.film_title}: ${latest.status}${latest.post_url ? ' · ' + latest.post_url : ''}${latest.error_message ? ' · ' + latest.error_message : ''}`
+          : 'Chỉ đăng khi bạn bấm nút. Bot chọn phim có mô tả và ảnh cảnh phim trên FlexPhim, viết caption rồi đăng một bài Threads.');
+      }
+      const hotButton = document.getElementById('btnHotFilmPublish');
+      if (hotButton) {
+        hotButton.disabled = !!state.hot_publish_running || !!state.composer_check_running;
+        hotButton.innerText = state.hot_publish_running ? 'Đang xử lý phim hot...' : 'Chọn phim hot & đăng 1 lượt';
+      }
+      const composerButton = document.getElementById('btnComposerCheck');
+      if (composerButton) composerButton.disabled = !!state.hot_publish_running || !!state.composer_check_running;
+      const composerInfo = document.getElementById('composerCheckInfo');
+      if (composerInfo) composerInfo.innerText = state.composer_check_status || '';
+      if (state.composer_check_status !== lastComposerCheckStatus) {
+        lastComposerCheckStatus = state.composer_check_status || '';
+        if (!state.composer_check_running && lastComposerCheckStatus) showToast(lastComposerCheckStatus);
+      }
+      const hotInfo = document.getElementById('hotFilmPublishInfo');
+      if (hotInfo) {
+        const latestHot = (state.hot_published_posts || [])[0];
+        hotInfo.innerText = state.hot_publish_status || (latestHot
+          ? `${latestHot.film_title} · ${latestHot.platform} · ${latestHot.status}${latestHot.error_message ? ' · ' + latestHot.error_message : ''}`
+          : 'Chưa có lượt đăng phim hot.');
+      }
+      renderHotFilmBatches(state.hot_published_posts, state.hot_publish_running);
       if (document.getElementById('threadsStatusLiveText')) {
         document.getElementById('threadsStatusLiveText').innerText = state.live_status || 'Sẵn sàng cào bài và bình luận Threads.';
       }
@@ -774,7 +1015,7 @@ async function pollThreadsBackendState() {
       }
 
       if (document.getElementById('threadsTotalCommentedBadge')) {
-        document.getElementById('threadsTotalCommentedBadge').innerText = `${currentThreadsLogs.length} bài viết`;
+        document.getElementById('threadsTotalCommentedBadge').innerText = `${currentThreadsLogs.length} mục gần đây`;
       }
     }
   } catch (err) {
@@ -803,6 +1044,10 @@ function renderThreadsLogsTable(logs) {
       statusClass = "bg-emerald-950 text-emerald-400 border-emerald-800";
     } else if (log.status === 'Lỗi') {
       statusClass = "bg-red-950 text-red-400 border-red-800";
+    } else if (log.status === 'Bỏ qua') {
+      statusClass = "bg-slate-800 text-slate-300 border-slate-600";
+    } else if (log.status === 'Cần kiểm tra' || log.status === 'Checkpoint') {
+      statusClass = "bg-amber-950 text-amber-300 border-amber-700";
     } else if (log.status.includes('Quét thử') || log.status.includes('Cào thử')) {
       statusClass = "bg-amber-950 text-amber-300 border-amber-800";
     }
@@ -810,15 +1055,17 @@ function renderThreadsLogsTable(logs) {
     return `
       <tr onclick="selectThreadsPostRow(${index})" class="hover:bg-dark-hover cursor-pointer transition border-b border-dark-border/40">
         <td class="py-2.5 px-3 max-w-[220px] truncate text-slate-300 font-medium">
-          ${escapeHtml(log.post_snippet || log.content || 'Bài viết Threads')}
+          <div class="truncate">${escapeHtml(log.post_snippet || log.content || 'Bài viết Threads')}</div>
+          ${log.author || log.posted_at ? `<div class="truncate text-xs text-slate-500">${escapeHtml([log.author, log.posted_at].filter(Boolean).join(' · '))}</div>` : ''}
         </td>
         <td class="py-2.5 px-3 max-w-[260px] truncate text-slate-400 font-sans">
           ${escapeHtml(log.comment_content || log.predicted_comment || '')}
         </td>
         <td class="py-2.5 px-3 text-right">
-          <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusClass}">
+          <span title="${escapeHtml(log.error_message || '')}" class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusClass}">
             ${escapeHtml(log.status)}
           </span>
+          ${log.error_message ? `<div class="text-[10px] text-slate-500 truncate max-w-[150px]" title="${escapeHtml(log.error_message)}">${escapeHtml(log.error_message)}</div>` : ''}
         </td>
       </tr>
     `;
@@ -1043,6 +1290,7 @@ function selectXPostRow(index) {
 
   const cmtEl = document.getElementById('selectedXCommentText');
   if (cmtEl) cmtEl.value = post.comment_content || post.predicted_comment || '';
+  updateReviewActions('x', post);
 }
 
 function openOriginalXUrl() {
@@ -1059,8 +1307,8 @@ async function sendXManualComment() {
     return;
   }
   const commentText = document.getElementById('selectedXCommentText').value;
-  if (!commentText.trim()) {
-    showToast("Nội dung bình luận không được để trống", true);
+  if (!commentText.trim() && !commentImageEnabled) {
+    showToast("Hãy nhập nội dung hoặc tải ảnh bình luận", true);
     return;
   }
   showToast("Đang gửi bình luận vào 𝕏...");
@@ -1115,7 +1363,7 @@ async function pollXBackendState() {
       }
 
       if (document.getElementById('xTotalCommentedBadge')) {
-        document.getElementById('xTotalCommentedBadge').innerText = `${currentXLogs.length} bài viết`;
+        document.getElementById('xTotalCommentedBadge').innerText = `${currentXLogs.length} mục gần đây`;
       }
     }
   } catch (err) {
@@ -1144,6 +1392,10 @@ function renderXLogsTable(logs) {
       statusClass = "bg-emerald-950 text-emerald-400 border-emerald-800";
     } else if (log.status === 'Lỗi') {
       statusClass = "bg-red-950 text-red-400 border-red-800";
+    } else if (log.status === 'Bỏ qua') {
+      statusClass = "bg-slate-800 text-slate-300 border-slate-600";
+    } else if (log.status === 'Cần kiểm tra' || log.status === 'Checkpoint') {
+      statusClass = "bg-amber-950 text-amber-300 border-amber-700";
     } else if (log.status.includes('Quét thử') || log.status.includes('Cào thử')) {
       statusClass = "bg-amber-950 text-amber-300 border-amber-800";
     }
@@ -1151,15 +1403,17 @@ function renderXLogsTable(logs) {
     return `
       <tr onclick="selectXPostRow(${index})" class="hover:bg-dark-hover cursor-pointer transition border-b border-dark-border/40">
         <td class="py-2.5 px-3 max-w-[220px] truncate text-slate-300 font-medium">
-          ${escapeHtml(log.post_snippet || log.content || 'Tweet 𝕏')}
+          <div class="truncate">${escapeHtml(log.post_snippet || log.content || 'Tweet 𝕏')}</div>
+          ${log.author || log.posted_at ? `<div class="truncate text-xs text-slate-500">${escapeHtml([log.author, log.posted_at].filter(Boolean).join(' · '))}</div>` : ''}
         </td>
         <td class="py-2.5 px-3 max-w-[260px] truncate text-slate-400 font-sans">
           ${escapeHtml(log.comment_content || log.predicted_comment || '')}
         </td>
         <td class="py-2.5 px-3 text-right">
-          <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusClass}">
+          <span title="${escapeHtml(log.error_message || '')}" class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusClass}">
             ${escapeHtml(log.status)}
           </span>
+          ${log.error_message ? `<div class="text-[10px] text-slate-500 truncate max-w-[150px]" title="${escapeHtml(log.error_message)}">${escapeHtml(log.error_message)}</div>` : ''}
         </td>
       </tr>
     `;

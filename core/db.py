@@ -2,6 +2,8 @@ import sqlite3
 import os
 import json
 import csv
+import uuid
+import time
 from datetime import datetime
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bot_database.db")
@@ -104,10 +106,62 @@ def init_db():
     )
     """)
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS checkpoint_holds (
+        platform TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        detected_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS scan_activity (
+        platform TEXT PRIMARY KEY,
+        started_at_epoch REAL NOT NULL
+    )
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS threads_published_posts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        film_url TEXT NOT NULL UNIQUE,
+        film_title TEXT NOT NULL,
+        caption TEXT NOT NULL,
+        image_path TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Đang gửi',
+        post_url TEXT DEFAULT '',
+        error_message TEXT DEFAULT '',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS hot_film_posts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        film_url TEXT NOT NULL,
+        film_title TEXT NOT NULL,
+        caption TEXT NOT NULL,
+        image_path TEXT NOT NULL,
+        mobile_image_path TEXT NOT NULL DEFAULT '',
+        batch_id TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'Đang gửi',
+        post_url TEXT DEFAULT '',
+        error_message TEXT DEFAULT '',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(platform, film_url)
+    )
+    """)
+    hot_columns = {row["name"] for row in cursor.execute("PRAGMA table_info(hot_film_posts)")}
+    if "mobile_image_path" not in hot_columns:
+        cursor.execute("ALTER TABLE hot_film_posts ADD COLUMN mobile_image_path TEXT NOT NULL DEFAULT ''")
+    if "batch_id" not in hot_columns:
+        cursor.execute("ALTER TABLE hot_film_posts ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''")
+
     # Pre-populate default settings (Tối ưu chuyên sâu cho chủ đề Phim ảnh & Anti-ban)
     default_settings = {
         "gemini_api_key": "",
-        "scan_interval": "2",       # 2 phút quét 1 lần
+        "scan_interval": "10",      # Thời gian nghỉ tối thiểu giữa các lượt quét
         "feed_source": "for_you",    # for_you, groups, custom_urls
         "min_delay": "110",          # Độ trễ tối thiểu an toàn (~2 phút)
         "max_delay": "130",          # Độ trễ tối đa an toàn (~2 phút)
@@ -126,28 +180,29 @@ def init_db():
         "telegram_bot_token": "",
         "telegram_chat_id": "",
         "telegram_alerts_enabled": "0",
+        "auto_like_enabled": "0",
         "blacklist_keywords": "tuyển dụng, tuyển nv, bán hàng, giá rẻ, vay tiền, vay nhanh, scam, lừa đảo, cờ bạc, bóng đá, chính trị, chợ phim, tô phim, sofaflix, mâm phim, vườn phim, mamphim, vuonphim",
         "blocked_authors": "chợ phim, to phim, tô phim, sofaflix, chophim, tophim, sofa flix, mâm phim, mamphim, mam phim, vườn phim, vuonphim, vuon phim",
         "max_post_age_hours": "24",  # Chỉ cmt bài đăng trong vòng 24h
-        "comment_mode": "both",      # "post" (bình luận bài), "reply" (ưu tiên trả lời cmt người hỏi), "both"
+        "comment_mode": "post",
         "fanpage_rotation_list": "Flex Phim",  # Danh sách tên các Fanpage cần xoay vòng (cách nhau bởi dấu phẩy)
-        "rotate_every_n_comments": "5",       # Số cmt trước khi đổi sang Page tiếp theo
+        "rotate_every_n_comments": "0",       # Tắt chuyển Page tự động
         "target_group_url": "",
         # 4 Vũ khí tối ưu đỉnh cao:
-        "link_cloaking_enabled": "1",    # Tự động lách link chống Facebook Ghostban
+        "link_cloaking_enabled": "0",
         "gemini_vision_enabled": "1",    # Gemini Multimodal Vision đọc ảnh poster bài viết
-        "warmup_enabled": "1",           # Làm ấm session 45s trước khi cmt
+        "warmup_enabled": "0",           # Không tự tạo lượt xem phụ
         "proxy_string": "",              # Cấu hình Proxy riêng (IP:Port:User:Pass)
         # Cấu hình riêng cho Threads Auto Bot:
         "threads_keywords": "phim, phim 18+, review phim, web phim, netflix, phim rạp, cày phim, mọt phim, phim bộ, phim người lớn, cảnh nóng, spoil phim, kdrama",
-        "threads_scan_interval": "2",
+        "threads_scan_interval": "10",
         "threads_min_delay": "110",
         "threads_max_delay": "130",
         "threads_daily_limit": "50",
         "threads_auto_comment_enabled": "0",
         "threads_delay_preset": "2",     # Preset giãn cách cmt Threads (1, 2, 3, 5 phút)
         # Tự động chuyển bài viết thường văn bản khi không có bài phim:
-        "fallback_to_general_posts": "1",
+        "fallback_to_general_posts": "0",
         # Thông báo Telegram riêng cho Threads:
         "threads_telegram_alerts_enabled": "1",
         # Cấu hình riêng cho X (Twitter) Auto Bot:
@@ -171,6 +226,29 @@ def init_db():
 
     for k, v in default_settings.items():
         cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
+
+    # One-time conservative migration for installs with the older rapid-scan defaults.
+    if not cursor.execute("SELECT 1 FROM settings WHERE key = 'scan_safety_v1'").fetchone():
+        adjusted = {
+            "scan_interval": "10",
+            "threads_scan_interval": "10",
+            "auto_like_enabled": "0",
+            "warmup_enabled": "0",
+            "fallback_to_general_posts": "0",
+            "rotate_every_n_comments": "0",
+        }
+        for key, new_value in adjusted.items():
+            old = cursor.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            if old:
+                cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                               (f"scan_safety_previous_{key}", old["value"]))
+                if key in {"scan_interval", "threads_scan_interval"}:
+                    try:
+                        new_value = str(max(10, int(old["value"])))
+                    except (TypeError, ValueError):
+                        new_value = "10"
+            cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, new_value))
+        cursor.execute("INSERT INTO settings (key, value) VALUES ('scan_safety_v1', '1')")
 
     # Đảm bảo có ít nhất Fanpage Flex Phim mặc định
     cursor.execute("SELECT COUNT(*) as cnt FROM fanpages")
@@ -196,6 +274,28 @@ def set_setting(key, value):
     conn.commit()
     conn.close()
 
+
+def claim_scan_slot(platform, min_seconds=600):
+    """Atomically reserve a scan; return seconds left when it is too soon."""
+    if platform not in {"facebook", "threads"}:
+        raise ValueError("Unknown scan platform")
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT started_at_epoch FROM scan_activity WHERE platform = ?", (platform,)).fetchone()
+        now = time.time()
+        remaining = max(0, int(min_seconds - (now - row["started_at_epoch"]) + 0.999)) if row else 0
+        if remaining:
+            conn.commit()
+            return remaining
+        conn.execute(
+            "INSERT OR REPLACE INTO scan_activity (platform, started_at_epoch) VALUES (?, ?)", (platform, now),
+        )
+        conn.commit()
+        return 0
+    finally:
+        conn.close()
+
 def get_all_settings():
     conn = get_db()
     cursor = conn.cursor()
@@ -203,6 +303,227 @@ def get_all_settings():
     rows = cursor.fetchall()
     conn.close()
     return {row["key"]: row["value"] for row in rows}
+
+
+def set_checkpoint_hold(platform, reason):
+    if platform not in {"facebook", "threads", "x"}:
+        raise ValueError("Unknown platform")
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO checkpoint_holds (platform, reason, detected_at) "
+            "VALUES (?, ?, datetime('now', 'localtime'))",
+            (platform, str(reason)[:500]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_checkpoint_hold(platform):
+    if platform not in {"facebook", "threads", "x"}:
+        raise ValueError("Unknown platform")
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT platform, reason, detected_at FROM checkpoint_holds WHERE platform = ?", (platform,)
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def clear_checkpoint_hold(platform):
+    if platform not in {"facebook", "threads", "x"}:
+        raise ValueError("Unknown platform")
+    conn = get_db()
+    try:
+        conn.execute("DELETE FROM checkpoint_holds WHERE platform = ?", (platform,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def reserve_threads_post(film_url, film_title, caption, image_path):
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO threads_published_posts "
+            "(film_url, film_title, caption, image_path, status) VALUES (?, ?, ?, ?, 'Đang gửi')",
+            (film_url, film_title, caption, image_path),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+
+
+def finish_threads_post(film_url, status, post_url="", error=""):
+    if status not in {"Đã đăng", "Cần kiểm tra", "Lỗi"}:
+        raise ValueError("Invalid publish status")
+    conn = get_db()
+    try:
+        conn.execute(
+            "UPDATE threads_published_posts SET status = ?, post_url = ?, error_message = ? WHERE film_url = ?",
+            (status, post_url, str(error)[:500], film_url),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def clear_threads_post_image(film_url):
+    conn = get_db()
+    try:
+        conn.execute("UPDATE threads_published_posts SET image_path = '' WHERE film_url = ? AND status = 'Đã đăng'", (film_url,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def recent_threads_posts(limit=20):
+    conn = get_db()
+    try:
+        return [dict(row) for row in conn.execute(
+            "SELECT id, film_url, film_title, caption, image_path, status, post_url, error_message, created_at "
+            "FROM threads_published_posts ORDER BY id DESC LIMIT ?", (limit,),
+        ).fetchall()]
+    finally:
+        conn.close()
+
+
+def hot_posted_urls(platforms):
+    platforms = tuple(platform for platform in platforms if platform in {"facebook", "threads", "x"})
+    if not platforms:
+        return set()
+    conn = get_db()
+    try:
+        placeholders = ",".join("?" for _ in platforms)
+        rows = conn.execute(
+            f"SELECT DISTINCT film_url FROM hot_film_posts WHERE platform IN ({placeholders})", platforms,
+        ).fetchall()
+        return {row["film_url"] for row in rows}
+    finally:
+        conn.close()
+
+
+def reserve_hot_post(platform, film_url, film_title, caption, image_path, mobile_image_path):
+    if platform not in {"facebook", "threads", "x"}:
+        raise ValueError("Unknown platform")
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO hot_film_posts (platform, film_url, film_title, caption, image_path, mobile_image_path) "
+            "VALUES (?, ?, ?, ?, ?, ?)", (platform, film_url, film_title, caption, image_path, mobile_image_path),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+
+
+def reserve_hot_batch(platforms, film, caption):
+    """Create every planned platform row together before any publish click."""
+    platforms = tuple(dict.fromkeys(platforms))
+    if not platforms or any(p not in {"facebook", "threads", "x"} for p in platforms):
+        raise ValueError("Invalid platforms")
+    batch_id = uuid.uuid4().hex
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for platform in platforms:
+            conn.execute(
+                "INSERT INTO hot_film_posts (platform, film_url, film_title, caption, image_path, mobile_image_path, batch_id, status) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'Chưa gửi')",
+                (platform, film["url"], film["title"], caption, film["image_path"], film["mobile_image_path"], batch_id),
+            )
+        conn.commit()
+        return batch_id
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return ""
+    finally:
+        conn.close()
+
+
+def hot_batch_rows(batch_id):
+    if not batch_id:
+        return []
+    conn = get_db()
+    try:
+        return [dict(row) for row in conn.execute(
+            "SELECT id, batch_id, platform, film_url, film_title, caption, image_path, mobile_image_path, "
+            "status, post_url, error_message, created_at FROM hot_film_posts WHERE batch_id = ? ORDER BY id",
+            (batch_id,),
+        ).fetchall()]
+    finally:
+        conn.close()
+
+
+def mark_hot_post_sending(batch_id, platform):
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            "UPDATE hot_film_posts SET status = 'Đang gửi' WHERE batch_id = ? AND platform = ? AND status = 'Chưa gửi'",
+            (batch_id, platform),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+
+
+def review_hot_post(batch_id, platform, was_sent):
+    if platform not in {"facebook", "threads", "x"}:
+        return False
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            "UPDATE hot_film_posts SET status = ?, error_message = '' WHERE batch_id = ? AND platform = ? "
+            "AND status IN ('Cần kiểm tra', 'Lỗi', 'Đang gửi')",
+            ("Đã đăng" if was_sent else "Chưa gửi", batch_id, platform),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+
+
+def clear_hot_batch_images(batch_id):
+    conn = get_db()
+    try:
+        conn.execute(
+            "UPDATE hot_film_posts SET image_path = '', mobile_image_path = '' "
+            "WHERE batch_id = ? AND status = 'Đã đăng'", (batch_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def finish_hot_post(platform, film_url, status, post_url="", error=""):
+    if platform not in {"facebook", "threads", "x"} or status not in {"Đã đăng", "Cần kiểm tra", "Lỗi"}:
+        raise ValueError("Invalid publish state")
+    conn = get_db()
+    try:
+        conn.execute(
+            "UPDATE hot_film_posts SET status = ?, post_url = ?, error_message = ? WHERE platform = ? AND film_url = ?",
+            (status, post_url, str(error)[:500], platform, film_url),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def recent_hot_posts(limit=20):
+    conn = get_db()
+    try:
+        return [dict(row) for row in conn.execute(
+            "SELECT id, batch_id, platform, film_url, film_title, caption, image_path, mobile_image_path, status, post_url, error_message, created_at "
+            "FROM hot_film_posts ORDER BY id DESC LIMIT ?", (limit,),
+        ).fetchall()]
+    finally:
+        conn.close()
 
 def log_comment(post_url, post_snippet, comment_content, page_name, status="Đã gửi", error=""):
     conn = get_db()
@@ -221,6 +542,79 @@ def get_recent_logs(limit=50):
     rows = cursor.fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def count_sent_comments(table, since, until):
+    if table not in {"comment_logs", "threads_comment_logs", "x_comment_logs"}:
+        raise ValueError("Unknown comment log table")
+    conn = get_db()
+    try:
+        row = conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE status = ? AND created_at >= ? AND created_at < ?",
+            ("Đã gửi", since, until),
+        ).fetchone()
+        return row[0]
+    finally:
+        conn.close()
+
+
+def recent_sent_comments(table, limit=30):
+    if table not in {"comment_logs", "threads_comment_logs", "x_comment_logs"}:
+        raise ValueError("Unknown comment log table")
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            f"SELECT comment_content FROM {table} WHERE status = ? ORDER BY id DESC LIMIT ?",
+            ("Đã gửi", limit),
+        ).fetchall()
+        return [row[0] for row in rows]
+    finally:
+        conn.close()
+
+
+def log_skipped_post(table, post_url, snippet, comment, reason, page_name=""):
+    """Keep one skip reason per post and day so repeated scans do not flood logs."""
+    if table not in {"comment_logs", "threads_comment_logs", "x_comment_logs"} or not post_url:
+        return
+    conn = get_db()
+    try:
+        existing = conn.execute(
+            f"SELECT 1 FROM {table} WHERE post_url = ? AND status = 'Bỏ qua' "
+            "AND error_message = ? AND created_at >= date('now', 'localtime') LIMIT 1",
+            (post_url, reason),
+        ).fetchone()
+        if existing:
+            return
+        if table == "comment_logs":
+            conn.execute(
+                "INSERT INTO comment_logs (post_url, post_snippet, comment_content, page_name, status, error_message, created_at) "
+                "VALUES (?, ?, ?, ?, 'Bỏ qua', ?, datetime('now', 'localtime'))",
+                (post_url, snippet, comment, page_name, reason),
+            )
+        else:
+            conn.execute(
+                f"INSERT INTO {table} (post_url, post_snippet, comment_content, status, error_message, created_at) "
+                "VALUES (?, ?, ?, 'Bỏ qua', ?, datetime('now', 'localtime'))",
+                (post_url, snippet, comment, reason),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def resolve_comment_review(table, log_id, was_sent):
+    if table not in {"comment_logs", "threads_comment_logs", "x_comment_logs"}:
+        raise ValueError("Unknown comment log table")
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            f"UPDATE {table} SET status = ?, error_message = ? WHERE id = ? AND status = 'Cần kiểm tra'",
+            ("Đã gửi" if was_sent else "Lỗi", "Đã kiểm tra thủ công" if was_sent else "Không thấy bình luận khi kiểm tra thủ công", int(log_id)),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
 
 def export_logs_to_csv(filepath=None):
     """Xuất toàn bộ lịch sử bình luận ra file CSV tương thích tốt với Excel tiếng Việt"""
@@ -242,7 +636,7 @@ def export_logs_to_csv(filepath=None):
 def is_post_already_commented(post_url):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT id FROM comment_logs WHERE post_url = ? AND status = 'Đã gửi'", (post_url,))
+    cursor.execute("SELECT id FROM comment_logs WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra')", (post_url,))
     row = cursor.fetchone()
     conn.close()
     return row is not None
@@ -269,7 +663,7 @@ def get_recent_threads_logs(limit=50):
 def is_threads_post_already_commented(post_url):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT id FROM threads_comment_logs WHERE post_url = ? AND status = 'Đã gửi'", (post_url,))
+    cursor.execute("SELECT id FROM threads_comment_logs WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra')", (post_url,))
     row = cursor.fetchone()
     conn.close()
     return row is not None
@@ -313,7 +707,7 @@ def get_recent_x_logs(limit=50):
 def is_x_post_already_commented(post_url):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT id FROM x_comment_logs WHERE post_url = ? AND status = 'Đã gửi'", (post_url,))
+    cursor.execute("SELECT id FROM x_comment_logs WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra')", (post_url,))
     row = cursor.fetchone()
     conn.close()
     return row is not None

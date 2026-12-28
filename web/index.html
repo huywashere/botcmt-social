@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Facebook Page Auto Commenter</title>
+  <title>Bảng điều khiển bình luận</title>
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -13,19 +13,19 @@
         extend: {
           colors: {
             brand: {
-              50: '#f5f3ff',
-              500: '#8b5cf6',
-              600: '#7c3aed',
-              700: '#6d28d9',
-              800: '#5b21b6',
-              900: '#4c1d95',
+              50: '#edf3f8',
+              500: '#6e9bbc',
+              600: '#456f91',
+              700: '#365a78',
+              800: '#2b485f',
+              900: '#20384d',
             },
             dark: {
-              bg: '#0d0d11',
-              card: '#16161d',
-              border: '#272732',
-              hover: '#1f1f2a',
-              input: '#121217'
+              bg: '#121820',
+              card: '#1b2430',
+              border: '#354353',
+              hover: '#263341',
+              input: '#151d27'
             }
           }
         }
@@ -39,19 +39,55 @@
       height: 6px;
     }
     ::-webkit-scrollbar-track {
-      background: #0d0d11;
+      background: #121820;
     }
     ::-webkit-scrollbar-thumb {
-      background: #272732;
+      background: #465768;
       border-radius: 3px;
     }
     ::-webkit-scrollbar-thumb:hover {
-      background: #7c3aed;
+      background: #6e9bbc;
     }
     body {
       user-select: none;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.45;
+      letter-spacing: 0.005em;
     }
+    header { background: #10161e !important; min-height: 48px; }
+    aside { background: #151d27 !important; width: 240px !important; }
+    main { background: #121820 !important; }
+    .nav-btn { border-radius: 6px !important; min-height: 39px; }
+    .nav-btn:hover { background: #263341 !important; color: #edf3f8 !important; }
+    .nav-btn.active-nav {
+      background: #2a3a4b !important;
+      color: #f4f7fb !important;
+      border-left-color: #7faaca !important;
+      box-shadow: none !important;
+    }
+    .bg-dark-card { background: #1b2430 !important; border-color: #354353 !important; }
+    .bg-dark-input { background: #151d27 !important; border-color: #465768 !important; }
+    main .text-slate-400 { color: #b6c3d0 !important; }
+    main .text-slate-500 { color: #95a7b8 !important; }
+    main .text-xs, main input, main select, main textarea, main button { font-size: 13px !important; }
+    main input, main select, main textarea {
+      color: #e8eef5 !important;
+      background-color: #151d27 !important;
+      border-color: #465768 !important;
+    }
+    main input::placeholder, main textarea::placeholder { color: #8699ab !important; }
+    main table thead { background: #222d3a !important; color: #c3cfda !important; }
+    main table tbody tr { border-color: #354353 !important; }
+    main table tbody tr:hover { background: #283747 !important; }
+    main button, aside button { box-shadow: none !important; }
+    main button:hover { filter: brightness(1.12); }
+    main button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid #8eb6d3 !important;
+      outline-offset: 2px;
+    }
+    .animate-pulse { animation: none !important; }
+    #toast { background: #243140 !important; box-shadow: 0 8px 24px #0005 !important; }
   </style>
 </head>
 <body class="bg-dark-bg text-slate-200 h-screen flex flex-col overflow-hidden">
@@ -60,7 +96,7 @@
   <header class="h-10 bg-[#121217] border-b border-dark-border flex items-center justify-between px-4 select-none drag">
     <div class="flex items-center space-x-2">
       <div class="w-3 h-3 rounded-full bg-brand-500"></div>
-      <span class="text-xs font-semibold tracking-wider text-slate-300 uppercase">Facebook Page Auto Commenter</span>
+      <span class="text-xs font-semibold tracking-wider text-slate-300 uppercase">Bảng điều khiển bình luận</span>
     </div>
     <div class="flex items-center space-x-3 text-xs text-slate-400">
       <span id="headerClock">--:--:--</span>
@@ -76,9 +112,9 @@
         <div class="px-2 py-1">
           <h1 class="text-base font-bold text-white flex items-center space-x-2">
             <span class="text-brand-500 text-lg">⚡</span>
-            <span>FB Page Poster</span>
+            <span>Social Comment</span>
           </h1>
-          <p class="text-[11px] text-slate-500">Auto Comment AI Pro</p>
+          <p class="text-[11px] text-slate-500">Facebook · Threads · 𝕏</p>
         </div>
 
         <!-- Navigation Tabs -->
@@ -95,7 +131,7 @@
 
           <button onclick="switchTab('queue')" id="nav-queue" class="nav-btn w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white hover:bg-dark-hover transition">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-            <span>Hàng đợi</span>
+            <span>Hướng dẫn</span>
           </button>
 
           <button onclick="switchTab('newsfeed')" id="nav-newsfeed" class="nav-btn active-nav w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium text-white bg-dark-hover border-l-4 border-brand-500 transition">
@@ -133,7 +169,7 @@
 
           <button onclick="switchTab('settings')" id="nav-settings" class="nav-btn w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white hover:bg-dark-hover transition">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
-            <span>Cài đặt Anti-Ban</span>
+            <span>Cài đặt và giới hạn</span>
           </button>
         </nav>
       </div>
@@ -145,9 +181,9 @@
         </div>
         <div class="flex-1 overflow-hidden">
           <p id="footerPageName" class="text-xs font-medium text-slate-200 truncate">Fanpage Chính</p>
-          <p class="text-[10px] text-emerald-400 flex items-center space-x-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-            <span>Đã kết nối</span>
+          <p class="text-[10px] text-amber-300 flex items-center space-x-1">
+            <span id="footerLoginDot" class="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block"></span>
+            <span id="footerLoginText">Chưa kiểm tra đăng nhập</span>
           </p>
         </div>
       </div>
@@ -183,7 +219,7 @@
             <div class="flex items-center space-x-2">
               <span class="text-slate-400">Tài khoản:</span>
               <select id="selectAccount" onchange="onAccountDropdownChange(this.value)" class="bg-dark-input border border-dark-border rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-brand-500 font-medium">
-                <option value="Flex Phim">Flex Phim (Đã kết nối)</option>
+                <option value="Flex Phim">Flex Phim (Đã lưu)</option>
               </select>
             </div>
 
@@ -200,11 +236,9 @@
             <div class="flex items-center space-x-2">
               <span class="text-slate-400">Quét mỗi:</span>
               <select id="selectInterval" onchange="updateInterval(this.value)" class="bg-dark-input border border-dark-border rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-brand-500">
-                <option value="1">1 phút</option>
-                <option value="2" selected>2 phút</option>
-                <option value="3">3 phút</option>
-                <option value="5">5 phút</option>
-                <option value="10">10 phút</option>
+                <option value="10" selected>10 phút</option>
+                <option value="20">20 phút</option>
+                <option value="30">30 phút</option>
               </select>
             </div>
 
@@ -215,14 +249,14 @@
                 <option value="1">1 phút (Nhanh)</option>
                 <option value="2" selected>2 phút (Khuyên dùng)</option>
                 <option value="3">3 phút</option>
-                <option value="5">5 phút (Siêu an toàn)</option>
+                <option value="5">5 phút</option>
               </select>
             </div>
           </div>
 
           <!-- Action buttons -->
           <div class="flex items-center space-x-2">
-            <button onclick="runScanOnly()" class="px-3 py-1.5 bg-[#252532] hover:bg-[#303042] text-slate-200 rounded-lg font-medium transition">
+            <button id="btnFbScanOnly" onclick="runScanOnly()" class="px-3 py-1.5 bg-[#252532] hover:bg-[#303042] text-slate-200 rounded-lg font-medium transition">
               Quét thử - chưa gửi
             </button>
             <button id="btnAutoToggle" onclick="toggleAutoComment()" class="px-4 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-lg font-semibold transition">
@@ -260,7 +294,7 @@
                   <span>📥</span>
                   <span>Xuất Excel/CSV</span>
                 </button>
-                <span id="totalCommentedBadge" class="text-xs text-slate-400">0 bài viết</span>
+                <span id="totalCommentedBadge" class="text-xs text-slate-400">0 mục gần đây</span>
               </div>
             </div>
 
@@ -300,14 +334,23 @@
             </div>
 
             <!-- Bottom action buttons for selected card -->
+            <div id="fbReviewActions" class="hidden mt-3 rounded-md border border-amber-800 bg-[#2b261f] p-2 text-xs text-amber-100">
+              <p class="mb-2">Sau khi mở bài gốc, bạn có thấy bình luận này không?</p>
+              <div class="flex gap-2">
+                <button onclick="resolveSelectedReview('facebook', true)" class="rounded bg-[#3c604f] px-3 py-1.5">Đã thấy</button>
+                <button onclick="resolveSelectedReview('facebook', false)" class="rounded bg-[#66483e] px-3 py-1.5">Chưa thấy</button>
+              </div>
+            </div>
             <div class="flex items-center space-x-2 pt-3 border-t border-dark-border mt-3">
               <button onclick="openOriginalUrl()" class="flex-1 py-2 text-xs font-medium bg-[#22222d] hover:bg-[#2c2c3c] text-slate-200 rounded-lg transition border border-dark-border">
                 Mở bài gốc
               </button>
-              <button onclick="sendManualComment()" class="flex-1 py-2 text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg transition">
+              <button onclick="checkCommentComposer('facebook')" class="flex-1 py-2 text-xs font-medium bg-[#22222d] hover:bg-[#2c2c3c] text-slate-200 rounded-lg transition border border-dark-border">Kiểm tra ảnh, không gửi</button>
+              <button id="fbManualSendButton" onclick="sendManualComment()" class="flex-1 py-2 text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white rounded-lg transition">
                 Gửi bình luận
               </button>
             </div>
+            <p class="comment-image-active-status text-[11px] text-slate-400 mt-1">Bình luận bằng chữ.</p>
           </div>
 
         </div>
@@ -337,7 +380,7 @@
               <span>📲</span>
               <span>Test Telegram</span>
             </button>
-            <button onclick="openThreadsLoginBrowser()" class="px-3.5 py-1.5 text-xs font-semibold bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-700 hover:to-purple-700 text-white rounded-md shadow-sm transition flex items-center space-x-1.5">
+            <button onclick="openThreadsLoginBrowser()" class="px-3.5 py-1.5 text-xs font-semibold bg-[#76596d] hover:bg-[#89677d] text-white rounded-md transition flex items-center space-x-1.5">
               <span>🌐</span>
               <span>Đăng nhập Threads</span>
             </button>
@@ -360,10 +403,9 @@
             <div class="flex items-center space-x-2 whitespace-nowrap">
               <span class="text-slate-400">Cào mỗi:</span>
               <select id="selectThreadsInterval" onchange="updateThreadsInterval(this.value)" class="bg-dark-input border border-dark-border rounded-lg px-3 py-1.5 text-slate-200 focus:outline-none focus:border-pink-500">
-                <option value="1">1 phút</option>
-                <option value="2" selected>2 phút (Khuyên dùng)</option>
-                <option value="3">3 phút</option>
-                <option value="5">5 phút</option>
+                <option value="10" selected>10 phút</option>
+                <option value="20">20 phút</option>
+                <option value="30">30 phút</option>
               </select>
             </div>
 
@@ -374,17 +416,20 @@
                 <option value="1">1 phút (Nhanh)</option>
                 <option value="2" selected>2 phút (Khuyên dùng)</option>
                 <option value="3">3 phút</option>
-                <option value="5">5 phút (Siêu an toàn)</option>
+                <option value="5">5 phút</option>
               </select>
             </div>
           </div>
 
           <!-- Action buttons -->
           <div class="flex items-center space-x-2 shrink-0">
-            <button onclick="runThreadsScanOnly()" class="px-3 py-1.5 bg-[#252532] hover:bg-[#303042] text-slate-200 rounded-lg font-medium transition whitespace-nowrap">
+            <button id="btnThreadsScanOnly" onclick="runThreadsScanOnly()" class="px-3 py-1.5 bg-[#252532] hover:bg-[#303042] text-slate-200 rounded-lg font-medium transition whitespace-nowrap">
               Cào thử - chưa gửi
             </button>
-            <button id="btnThreadsAutoToggle" onclick="toggleThreadsAutoComment()" class="px-4 py-1.5 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-700 hover:to-purple-700 text-white rounded-lg font-semibold transition whitespace-nowrap">
+            <button id="btnThreadsPublishFilm" onclick="publishThreadsFilmOnce()" class="px-3 py-1.5 bg-[#1c3340] hover:bg-[#264759] text-sky-100 rounded-lg font-semibold transition whitespace-nowrap">
+              Đăng 1 phim mới lên Threads
+            </button>
+            <button id="btnThreadsAutoToggle" onclick="toggleThreadsAutoComment()" class="px-4 py-1.5 bg-[#76596d] hover:bg-[#89677d] text-white rounded-lg font-semibold transition whitespace-nowrap">
               Bật tự cào & bình luận
             </button>
             <button onclick="stopThreadsAutoComment()" class="px-3 py-1.5 bg-[#2a1b1b] hover:bg-[#3b2424] text-red-300 rounded-lg font-medium transition border border-red-900/30 whitespace-nowrap">
@@ -396,12 +441,32 @@
           </div>
         </div>
 
+        <div id="threadsPublishInfo" class="bg-[#121217] border border-dark-border rounded-xl px-3 py-2 text-xs text-slate-400">
+          Chỉ đăng khi bạn bấm nút. Bot chọn phim có mô tả và ảnh cảnh phim trên FlexPhim, viết caption rồi đăng một bài Threads.
+        </div>
+
+        <div class="bg-[#121217] border border-dark-border rounded-xl p-3 text-xs text-slate-300 space-y-2">
+          <div class="flex flex-wrap items-center gap-3">
+            <strong class="text-white">Đăng phim hot từ FlexPhim</strong>
+            <label class="flex items-center gap-1.5"><input id="hotPostFacebook" type="checkbox" checked> Facebook Page</label>
+            <label class="flex items-center gap-1.5"><input id="hotPostThreads" type="checkbox" checked> Threads</label>
+            <label class="flex items-center gap-1.5"><input id="hotPostX" type="checkbox" checked> X</label>
+            <button id="btnHotFilmPublish" onclick="publishHotFilmOnce()" class="px-3 py-1.5 bg-[#274054] hover:bg-[#35566f] text-white rounded-md font-semibold">Chọn phim hot & đăng 1 lượt</button>
+            <button id="btnComposerCheck" onclick="checkSelectedComposers()" class="px-3 py-1.5 bg-[#22222d] border border-dark-border text-slate-200 rounded-md font-semibold">Kiểm tra khung soạn, không đăng</button>
+          </div>
+          <div class="text-slate-400">Bot dùng bảng phim xem nhiều của FlexPhim, chụp 2 ảnh trang phim (PC và mobile) rồi viết caption. Chỉ đăng khi bạn bấm nút này.</div>
+          <div id="hotFilmPublishInfo" class="text-sky-300">Chưa có lượt đăng phim hot.</div>
+          <div class="text-slate-500">Nếu thấy “Cần kiểm tra” hoặc “Lỗi”, hãy mở tài khoản nền tảng đó để đối chiếu rồi chọn đúng kết quả trước khi tiếp tục.</div>
+          <div id="composerCheckInfo" class="text-slate-400"></div>
+          <div id="hotFilmBatchList" class="space-y-2"></div>
+        </div>
+
         <!-- Status & Countdown banner -->
         <div class="bg-[#121217] border border-dark-border rounded-xl p-3 text-xs text-slate-300 font-mono space-y-1">
           <div class="flex items-center justify-between text-slate-400 leading-relaxed">
             <div class="flex items-center space-x-2">
               <span class="text-pink-500 font-bold">●</span>
-              <span id="threadsLoginStatusBadge" class="text-emerald-400 font-medium">Trạng thái: Sẵn sàng</span>
+              <span id="threadsLoginStatusBadge" class="text-amber-300 font-medium">Trạng thái: Chưa kiểm tra</span>
               <span class="text-[10px] text-amber-300 font-medium border border-amber-900/50 bg-amber-950/40 px-2 py-0.5 rounded-full" title="Tự động né bình luận các trang đối thủ">🛡️ Né: Chợ Phim, Tô Phim, Sofaflix, Mâm Phim, Vườn Phim</span>
             </div>
             <span class="text-[11px] text-slate-500">Thương hiệu: <strong class="text-pink-300">flexphim</strong> <span class="text-slate-400 font-sans">(nhắc tự nhiên: ghé flexphim, trên flexphim, qua flexphim...)</span></span>
@@ -427,7 +492,7 @@
                   <span>📥</span>
                   <span>Xuất Excel/CSV</span>
                 </button>
-                <span id="threadsTotalCommentedBadge" class="text-xs text-slate-400">0 bài viết</span>
+                <span id="threadsTotalCommentedBadge" class="text-xs text-slate-400">0 mục gần đây</span>
               </div>
             </div>
 
@@ -470,14 +535,23 @@
             </div>
 
             <!-- Bottom action buttons for selected card -->
+            <div id="threadsReviewActions" class="hidden mt-3 rounded-md border border-amber-800 bg-[#2b261f] p-2 text-xs text-amber-100">
+              <p class="mb-2">Sau khi mở bài gốc, bạn có thấy bình luận này không?</p>
+              <div class="flex gap-2">
+                <button onclick="resolveSelectedReview('threads', true)" class="rounded bg-[#3c604f] px-3 py-1.5">Đã thấy</button>
+                <button onclick="resolveSelectedReview('threads', false)" class="rounded bg-[#66483e] px-3 py-1.5">Chưa thấy</button>
+              </div>
+            </div>
             <div class="flex items-center space-x-2 pt-3 border-t border-dark-border mt-3">
               <button onclick="openOriginalThreadsUrl()" class="flex-1 py-2 text-xs font-medium bg-[#22222d] hover:bg-[#2c2c3c] text-slate-200 rounded-lg transition border border-dark-border">
                 Mở bài Threads gốc
               </button>
-              <button onclick="sendThreadsManualComment()" class="flex-1 py-2 text-xs font-semibold bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-700 hover:to-purple-700 text-white rounded-lg transition">
+              <button onclick="checkCommentComposer('threads')" class="flex-1 py-2 text-xs font-medium bg-[#22222d] hover:bg-[#2c2c3c] text-slate-200 rounded-lg transition border border-dark-border">Kiểm tra ảnh, không gửi</button>
+              <button id="threadsManualSendButton" onclick="sendThreadsManualComment()" class="flex-1 py-2 text-xs font-semibold bg-[#76596d] hover:bg-[#89677d] text-white rounded-lg transition">
                 Gửi bình luận
               </button>
             </div>
+            <p class="comment-image-active-status text-[11px] text-slate-400 mt-1">Bình luận bằng chữ.</p>
           </div>
 
         </div>
@@ -507,7 +581,7 @@
               <span>📲</span>
               <span>Test Telegram</span>
             </button>
-            <button onclick="openXLoginBrowser()" class="px-3.5 py-1.5 text-xs font-semibold bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-md shadow-sm transition flex items-center space-x-1.5">
+            <button onclick="openXLoginBrowser()" class="px-3.5 py-1.5 text-xs font-semibold bg-[#3d6880] hover:bg-[#4d7a94] text-white rounded-md transition flex items-center space-x-1.5">
               <span>🌐</span>
               <span>Đăng nhập 𝕏</span>
             </button>
@@ -573,7 +647,7 @@
                 <option value="1">1 phút (Nhanh)</option>
                 <option value="2" selected>2 phút (Khuyên dùng)</option>
                 <option value="3">3 phút</option>
-                <option value="5">5 phút (Siêu an toàn)</option>
+                <option value="5">5 phút</option>
               </select>
             </div>
 
@@ -589,7 +663,7 @@
             <button onclick="runXScanOnly()" class="px-3 py-1.5 bg-[#252532] hover:bg-[#303042] text-slate-200 rounded-lg font-medium transition whitespace-nowrap">
               Cào thử - chưa gửi
             </button>
-            <button id="btnXAutoToggle" onclick="toggleXAutoComment()" class="px-4 py-1.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-lg font-semibold transition whitespace-nowrap">
+            <button id="btnXAutoToggle" onclick="toggleXAutoComment()" class="px-4 py-1.5 bg-[#3d6880] hover:bg-[#4d7a94] text-white rounded-lg font-semibold transition whitespace-nowrap">
               Bật tự cào & bình luận
             </button>
             <button onclick="stopXAutoComment()" class="px-3 py-1.5 bg-[#2a1b1b] hover:bg-[#3b2424] text-red-300 rounded-lg font-medium transition border border-red-900/30 whitespace-nowrap">
@@ -606,12 +680,12 @@
           <div class="flex items-center justify-between text-slate-400 leading-relaxed">
             <div class="flex items-center space-x-2 flex-wrap gap-y-1">
               <span class="text-sky-400 font-bold">●</span>
-              <span id="xLoginStatusBadge" class="text-emerald-400 font-medium">Trạng thái: Sẵn sàng</span>
+              <span id="xLoginStatusBadge" class="text-amber-300 font-medium">Trạng thái: Chưa kiểm tra</span>
               <span class="text-[10px] text-pink-400 font-medium border border-pink-900/50 bg-pink-950/40 px-2 py-0.5 rounded-full">♥ Tự động Thả Tim bài</span>
               <span class="text-[10px] text-amber-300 font-medium border border-amber-900/50 bg-amber-950/40 px-2 py-0.5 rounded-full" title="Tự động né bình luận các trang đối thủ">🛡️ Né: Chợ Phim, Tô Phim, Sofaflix, Mâm Phim, Vườn Phim</span>
               <span class="text-[10px] text-sky-300 font-medium border border-sky-900/50 bg-sky-950/40 px-2 py-0.5 rounded-full" title="Tự động dừng khẩn cấp khi Twitter bắt xác minh danh tính">🛡️ Chống Checkpoint: Tự ngắt</span>
               <span class="text-[10px] text-emerald-300 font-medium border border-emerald-900/50 bg-emerald-950/40 px-2 py-0.5 rounded-full" title="Lướt bảng tin 30s trước khi cào tạo uy tín">🔥 Warm-up 30s</span>
-              <span class="text-[10px] text-purple-300 font-medium border border-purple-900/50 bg-purple-950/40 px-2 py-0.5 rounded-full" title="Giới hạn an toàn chống ban nhanh">⏳ Max 15 cmt/h</span>
+              <span class="text-[10px] text-slate-300 font-medium border border-dark-border bg-dark-card px-2 py-0.5 rounded-full" title="Giới hạn theo giờ có thể chỉnh trong phần cài đặt">⏳ Giới hạn theo giờ</span>
             </div>
             <span class="text-[11px] text-slate-500">Thương hiệu: <strong class="text-sky-300">flexphim</strong> <span class="text-slate-400 font-sans">(nhắc tự nhiên: ghé flexphim, trên flexphim, qua flexphim...)</span></span>
           </div>
@@ -636,7 +710,7 @@
                   <span>📥</span>
                   <span>Xuất Excel/CSV</span>
                 </button>
-                <span id="xTotalCommentedBadge" class="text-xs text-slate-400">0 bài viết</span>
+                <span id="xTotalCommentedBadge" class="text-xs text-slate-400">0 mục gần đây</span>
               </div>
             </div>
 
@@ -679,14 +753,23 @@
             </div>
 
             <!-- Bottom action buttons for selected card -->
+            <div id="xReviewActions" class="hidden mt-3 rounded-md border border-amber-800 bg-[#2b261f] p-2 text-xs text-amber-100">
+              <p class="mb-2">Sau khi mở Tweet gốc, bạn có thấy bình luận này không?</p>
+              <div class="flex gap-2">
+                <button onclick="resolveSelectedReview('x', true)" class="rounded bg-[#3c604f] px-3 py-1.5">Đã thấy</button>
+                <button onclick="resolveSelectedReview('x', false)" class="rounded bg-[#66483e] px-3 py-1.5">Chưa thấy</button>
+              </div>
+            </div>
             <div class="flex items-center space-x-2 pt-3 border-t border-dark-border mt-3">
               <button onclick="openOriginalXUrl()" class="flex-1 py-2 text-xs font-medium bg-[#22222d] hover:bg-[#2c2c3c] text-slate-200 rounded-lg transition border border-dark-border">
                 Mở Tweet gốc
               </button>
-              <button onclick="sendXManualComment()" class="flex-1 py-2 text-xs font-semibold bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white rounded-lg transition">
+              <button onclick="checkCommentComposer('x')" class="flex-1 py-2 text-xs font-medium bg-[#22222d] hover:bg-[#2c2c3c] text-slate-200 rounded-lg transition border border-dark-border">Kiểm tra ảnh, không gửi</button>
+              <button id="xManualSendButton" onclick="sendXManualComment()" class="flex-1 py-2 text-xs font-semibold bg-[#3d6880] hover:bg-[#4d7a94] text-white rounded-lg transition">
                 Gửi bình luận
               </button>
             </div>
+            <p class="comment-image-active-status text-[11px] text-slate-400 mt-1">Bình luận bằng chữ.</p>
           </div>
 
         </div>
@@ -704,7 +787,7 @@
           <div class="bg-dark-card border border-dark-border p-4 rounded-xl">
             <p class="text-xs text-slate-400">Tỷ lệ thành công</p>
             <h3 class="text-2xl font-bold text-emerald-400 mt-1">98.5%</h3>
-            <p class="text-[11px] text-slate-500 mt-1">Tránh checkpoint an toàn</p>
+            <p class="text-[11px] text-slate-500 mt-1">Dừng khi cần xác minh</p>
           </div>
           <div class="bg-dark-card border border-dark-border p-4 rounded-xl">
             <p class="text-xs text-slate-400">AI Sinh bình luận</p>
@@ -719,7 +802,7 @@
         </div>
 
         <div class="bg-dark-card border border-dark-border rounded-xl p-5 space-y-3">
-          <h3 class="text-sm font-semibold text-slate-200">Hướng dẫn an toàn chống Checkpoint từ chuyên gia:</h3>
+          <h3 class="text-sm font-semibold text-slate-200">Lưu ý khi tài khoản cần xác minh:</h3>
           <ul class="text-xs text-slate-400 space-y-2 list-disc pl-5">
             <li>Nên giữ khoảng cách ngẫu nhiên (Jitter Delay) tối thiểu <strong>180 - 300 giây</strong> giữa các bài viết.</li>
             <li>Chỉ cmt trong khung giờ người thật hoạt động (ví dụ: 08:00 đến 23:00).</li>
@@ -735,6 +818,17 @@
           <button onclick="saveAISettings()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-xs font-semibold">
             Lưu kịch bản
           </button>
+        </div>
+
+        <div class="bg-dark-card border border-dark-border p-4 rounded-xl space-y-3">
+          <h3 class="text-sm font-semibold text-slate-200">Ảnh dùng cho bình luận</h3>
+          <p class="text-xs text-slate-400">Tải một ảnh PNG, JPG hoặc WebP (tối đa 8 MB). Bot sẽ đính kèm đúng ảnh này khi bình luận thủ công hoặc tự động trên Facebook, Threads và 𝕏. Bạn có thể bình luận chỉ bằng ảnh khi gửi thủ công.</p>
+          <div class="flex items-center gap-3 flex-wrap">
+            <input id="commentImageInput" type="file" accept="image/png,image/jpeg,image/webp" onchange="uploadCommentImage(this)" class="text-xs text-slate-200 file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-brand-600 file:text-white">
+            <button type="button" onclick="removeCommentImage()" class="px-3 py-2 rounded-lg border border-dark-border text-xs text-slate-300 hover:text-white">Bỏ ảnh</button>
+            <span id="commentImageStatus" class="text-xs text-slate-400">Chưa chọn ảnh.</span>
+          </div>
+          <img id="commentImagePreview" class="hidden max-h-36 rounded-lg border border-dark-border object-contain" alt="Ảnh bình luận đã chọn">
         </div>
 
         <div class="grid grid-cols-2 gap-5">
@@ -776,16 +870,14 @@
               <div class="space-y-1">
                 <label class="text-xs text-slate-400">Chiến lược bình luận:</label>
                 <select id="selectCommentMode" class="w-full bg-dark-input border border-dark-border rounded-lg p-2.5 text-xs text-slate-200">
-                  <option value="both" selected>Linh hoạt (Cả bài viết & Trả lời cmt người hỏi)</option>
-                  <option value="reply">Ưu tiên Trả lời (Reply cmt bắn chuông thông báo)</option>
-                  <option value="post">Chỉ bình luận trực tiếp bài viết</option>
+                  <option value="post" selected>Bình luận trực tiếp bài gốc</option>
                 </select>
               </div>
 
               <div class="space-y-1">
-                <label class="text-xs text-slate-400">Tuổi bài viết tối đa:</label>
+                <label class="text-xs text-slate-400">Tuổi bài tối đa (khi có thời gian đăng):</label>
                 <select id="selectMaxPostAge" class="w-full bg-dark-input border border-dark-border rounded-lg p-2.5 text-xs text-slate-200">
-                  <option value="24" selected>Chỉ cmt bài trong vòng 24 giờ (Khuyên dùng)</option>
+                  <option value="24" selected>Trong vòng 24 giờ</option>
                   <option value="48">Bài trong vòng 48 giờ</option>
                   <option value="0">Không giới hạn tuổi bài</option>
                 </select>
@@ -795,18 +887,23 @@
 
           <!-- Right: Spintax Fallback -->
           <div class="bg-dark-card border border-dark-border p-4 rounded-xl space-y-4 flex flex-col">
-            <h3 class="text-sm font-semibold text-slate-200">Mẫu bình luận Spintax dự phòng (Mỗi dòng 1 mẫu)</h3>
-            <p class="text-[11px] text-slate-500">Hệ thống sẽ dùng các mẫu này khi chưa có API Key hoặc khi Gemini đạt giới hạn:</p>
+            <h3 class="text-sm font-semibold text-slate-200">Mẫu bình luận tham khảo</h3>
+            <p class="text-[11px] text-slate-500">Chế độ tự động chỉ gửi bình luận do Gemini tạo. Các mẫu này không được dùng để tự gửi khi API lỗi.</p>
             <textarea id="inputSpintax" rows="10" class="flex-1 w-full bg-dark-input border border-dark-border rounded-lg p-3 text-xs text-slate-200 font-mono leading-relaxed" placeholder="{ghé|qua} xem thử đi bạn..."></textarea>
           </div>
         </div>
       </div>
 
-      <!-- ==================== TAB: HÀNG ĐỢI (QUEUE) ==================== -->
+      <!-- ==================== TAB: HƯỚNG DẪN ==================== -->
       <div id="tab-content-queue" class="tab-pane hidden flex-1 p-6 space-y-4 overflow-y-auto">
-        <h2 class="text-xl font-bold text-white">Hàng đợi bài viết đang chờ cmt</h2>
+        <h2 class="text-xl font-bold text-white">Kiểm tra trước khi gửi</h2>
         <div class="bg-dark-card border border-dark-border rounded-xl p-4">
-          <p class="text-xs text-slate-400">Tất cả các bài viết được quét sẽ được đưa vào hàng đợi và xử lý lần lượt theo độ trễ an toàn ngẫu nhiên để không bị Facebook quét hành vi spam.</p>
+          <ol class="list-decimal pl-5 space-y-2 text-sm text-slate-300">
+            <li>Mở tab nền tảng và bấm Quét thử để kiểm tra bài gốc, tác giả, thời gian nếu có và nội dung AI đề xuất.</li>
+            <li>Chọn một hàng, mở bài gốc rồi mới bấm Gửi bình luận khi nội dung phù hợp.</li>
+            <li>Nếu trạng thái là Cần kiểm tra, xem bài gốc và chọn Đã thấy hoặc Chưa thấy. Bot không tự gửi lại bản ghi này.</li>
+            <li>Nếu nền tảng yêu cầu đăng nhập hoặc xác minh, dừng bot và hoàn tất trong trình duyệt đăng nhập.</li>
+          </ol>
         </div>
       </div>
 
@@ -816,14 +913,14 @@
           <h2 class="text-xl font-bold text-white">Quản lý Tài khoản & Fanpage</h2>
           <button onclick="openLoginBrowser()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-xs font-semibold flex items-center space-x-2">
             <span>🌐</span>
-            <span>Mở trình duyệt đăng nhập Facebook (Bảo mật 100%)</span>
+            <span>Mở trình duyệt đăng nhập Facebook</span>
           </button>
         </div>
 
         <div class="bg-dark-card border border-dark-border rounded-xl p-5 space-y-4">
           <h3 class="text-sm font-semibold text-slate-200">Trạng thái đăng nhập</h3>
           <p class="text-xs text-slate-400 leading-relaxed">
-            Hệ thống dùng <strong>User Data Profile</strong> riêng biệt ngay trên máy của bạn. Khi bấm nút trên, Chrome sẽ mở ra để bạn tự đăng nhập tài khoản Facebook và Fanpage của mình. Bạn có thể bật 2FA xác thực an toàn. Sau khi đăng nhập, hệ thống sẽ tự động ghi nhớ phiên làm việc vĩnh viễn.
+            Hệ thống dùng <strong>profile Chrome</strong> riêng trên máy. Bạn tự đăng nhập và hoàn tất xác minh trong trình duyệt. Phiên được lưu cho đến khi hết hạn hoặc bị yêu cầu đăng nhập lại.
           </p>
           <div class="pt-2 flex items-center space-x-3">
             <button onclick="checkLoginStatus()" class="px-3.5 py-1.5 bg-[#22222e] hover:bg-[#2c2c3d] text-slate-200 rounded-lg text-xs border border-dark-border">
@@ -862,11 +959,11 @@
         <!-- Multi-Fanpage Rotation Card -->
         <div class="bg-dark-card border border-dark-border rounded-xl p-5 space-y-4">
           <div class="flex justify-between items-center">
-            <h3 class="text-sm font-semibold text-slate-200">Xoay vòng nhiều Fanpage (Tăng lượt cmt an toàn)</h3>
+            <h3 class="text-sm font-semibold text-slate-200">Xoay vòng Fanpage</h3>
             <button onclick="saveRotationSettings()" class="px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-xs font-medium">Lưu cấu hình xoay vòng</button>
           </div>
           <p class="text-xs text-slate-400 leading-relaxed">
-            Cho phép bot tự động chuyển đổi giữa nhiều Fanpage cùng quản lý để phân tán lượt bình luận, giúp bạn có thể gửi 50 - 100 cmt/ngày mà mỗi Page vẫn an toàn tuyệt đối dưới ngưỡng 25 cmt/ngày.
+            Chỉ chọn các Fanpage bạn quản lý. Hãy kiểm tra Page đang dùng trước khi gửi; giới hạn bình luận không bảo đảm tránh hạn chế tài khoản.
           </p>
           <div class="grid grid-cols-3 gap-4">
             <div class="col-span-2 space-y-1">
@@ -876,8 +973,9 @@
             <div class="space-y-1">
               <label class="text-xs text-slate-400">Đổi Fanpage sau mỗi:</label>
               <select id="selectRotateThreshold" class="w-full bg-dark-input border border-dark-border rounded-lg p-2.5 text-xs text-slate-200">
+                <option value="0" selected>Không tự đổi Page</option>
                 <option value="3">3 bình luận</option>
-                <option value="5" selected>5 bình luận</option>
+                <option value="5">5 bình luận</option>
                 <option value="10">10 bình luận</option>
               </select>
             </div>
@@ -903,7 +1001,7 @@
       <!-- ==================== TAB: CÀI ĐẶT (SETTINGS) ==================== -->
       <div id="tab-content-settings" class="tab-pane hidden flex-1 p-6 space-y-5 overflow-y-auto">
         <div class="flex justify-between items-center">
-          <h2 class="text-xl font-bold text-white">Cài đặt Hệ thống & Anti-Ban</h2>
+          <h2 class="text-xl font-bold text-white">Cài đặt và giới hạn</h2>
           <button onclick="saveAllSettings()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-xs font-semibold">
             Lưu cài đặt
           </button>
@@ -929,13 +1027,13 @@
 
             <div class="space-y-1.5 pt-1">
               <label class="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
-                <input id="inputAutoLike" type="checkbox" checked class="rounded bg-dark-input border-dark-border text-brand-600 focus:ring-0">
-                <span>Tự động Like (Thích) bài trước khi bình luận (Mô phỏng người thật)</span>
+                <input id="inputAutoLike" type="checkbox" class="rounded bg-dark-input border-dark-border text-brand-600 focus:ring-0">
+                <span>Tự động Like bài trước khi bình luận (tùy chọn)</span>
               </label>
 
               <label class="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
-                <input id="inputLinkCloak" type="checkbox" checked class="rounded bg-dark-input border-dark-border text-brand-600 focus:ring-0">
-                <span>Tự động lách link (Chống Facebook Ghostban - VD: vuonphim chấm com)</span>
+                <input id="inputLinkCloak" type="checkbox" class="rounded bg-dark-input border-dark-border text-brand-600 focus:ring-0">
+                <span>Chuyển liên kết thành chữ trước khi soạn bình luận</span>
               </label>
 
               <label class="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
@@ -944,13 +1042,13 @@
               </label>
 
               <label class="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
-                <input id="inputWarmup" type="checkbox" checked class="rounded bg-dark-input border-dark-border text-brand-600 focus:ring-0">
-                <span>Lướt dạo làm ấm session 45s trước khi cmt (Pre-Action Warm-Up)</span>
+                <input id="inputWarmup" type="checkbox" class="rounded bg-dark-input border-dark-border text-brand-600 focus:ring-0">
+                <span>Tự lướt thêm trước khi bình luận (tăng thao tác trên tài khoản)</span>
               </label>
 
               <label class="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
-                <input id="inputFallbackGeneral" type="checkbox" checked class="rounded bg-dark-input border-dark-border text-brand-600 focus:ring-0">
-                <span>Tự động chuyển sang bài viết thường văn bản nếu không có bài phim (Smart Fallback)</span>
+                <input id="inputFallbackGeneral" type="checkbox" class="rounded bg-dark-input border-dark-border text-brand-600 focus:ring-0">
+                <span>Quét thêm bảng tin nếu tìm kiếm không có bài phim (tăng một lượt tải trang)</span>
               </label>
             </div>
 
@@ -993,7 +1091,7 @@
 
           <!-- Anti-Ban & Jitter Delay -->
           <div class="bg-dark-card border border-dark-border p-4 rounded-xl space-y-4">
-            <h3 class="text-sm font-semibold text-slate-200">Độ trễ an toàn khi chạy nền (Jitter Delay)</h3>
+            <h3 class="text-sm font-semibold text-slate-200">Khoảng chờ giữa các lượt gửi</h3>
 
             <!-- Preset Delays -->
             <div class="grid grid-cols-3 gap-2">
@@ -1003,7 +1101,7 @@
                   <option value="1">1 phút (Nhanh: ~60s)</option>
                   <option value="2" selected>2 phút (Khuyên dùng)</option>
                   <option value="3">3 phút (~180s)</option>
-                  <option value="5">5 phút (Siêu an toàn)</option>
+                  <option value="5">5 phút</option>
                 </select>
               </div>
 
@@ -1013,7 +1111,7 @@
                   <option value="1">1 phút (Nhanh: ~60s)</option>
                   <option value="2" selected>2 phút (Khuyên dùng)</option>
                   <option value="3">3 phút (~180s)</option>
-                  <option value="5">5 phút (Siêu an toàn)</option>
+                  <option value="5">5 phút</option>
                 </select>
               </div>
 
@@ -1023,7 +1121,7 @@
                   <option value="1">1 phút (Nhanh: ~60s)</option>
                   <option value="2" selected>2 phút (Khuyên dùng)</option>
                   <option value="3">3 phút (~180s)</option>
-                  <option value="5">5 phút (Siêu an toàn)</option>
+                  <option value="5">5 phút</option>
                 </select>
               </div>
             </div>
@@ -1040,14 +1138,14 @@
             </div>
 
             <div class="space-y-1">
-              <label class="text-xs text-slate-400">Giới hạn bình luận tối đa mỗi ngày (Chống checkpoint):</label>
+              <label class="text-xs text-slate-400">Giới hạn bình luận tối đa mỗi ngày:</label>
               <input id="inputDailyLimit" type="number" class="w-full bg-dark-input border border-dark-border rounded-lg p-2.5 text-xs text-slate-200" value="25">
             </div>
 
             <div class="space-y-1">
               <label class="text-xs text-slate-400">Thời hạn mỗi phiên chạy (Hẹn giờ tự dừng):</label>
               <select id="inputSessionDuration" class="w-full bg-dark-input border border-dark-border rounded-lg p-2.5 text-xs text-slate-200">
-                <option value="0">Chạy liên tục trong khung giờ an toàn (Khuyên dùng)</option>
+                <option value="0">Chạy liên tục trong khung giờ đã chọn</option>
                 <option value="30">Tự dừng sau 30 phút</option>
                 <option value="60">Tự dừng sau 1 tiếng</option>
                 <option value="120">Tự dừng sau 2 tiếng</option>
@@ -1071,14 +1169,14 @@
               <div class="flex items-center justify-between">
                 <h4 class="text-xs font-semibold text-sky-300 flex items-center space-x-1.5">
                   <span>🛡️</span>
-                  <span>Bộ công cụ Chống Ban & Checkpoint 𝕏 (Twitter)</span>
+                  <span>Giới hạn và phát hiện checkpoint 𝕏</span>
                 </h4>
-                <span class="text-[10px] text-emerald-400 bg-emerald-950/50 border border-emerald-800/40 px-2 py-0.5 rounded-full">Bảo vệ 5 lớp</span>
+                <span class="text-[10px] text-slate-300 bg-dark-card border border-dark-border px-2 py-0.5 rounded-full">Dừng để xác minh thủ công</span>
               </div>
 
               <div class="space-y-1.5">
                 <label class="flex items-center space-x-2 text-xs text-sky-200 cursor-pointer">
-                  <input id="inputXCheckpointProtect" type="checkbox" checked class="rounded bg-dark-input border-dark-border text-sky-500 focus:ring-0">
+                  <input id="inputXCheckpointProtect" type="checkbox" checked disabled class="rounded bg-dark-input border-dark-border text-sky-500 focus:ring-0">
                   <span>Tự ngắt khẩn cấp khi phát hiện Checkpoint / Yêu cầu xác minh danh tính</span>
                 </label>
 
@@ -1104,9 +1202,9 @@
                   <input id="inputXHourlyLimit" type="number" min="5" max="30" value="15" class="w-full bg-dark-input border border-sky-500/50 rounded-lg p-2 text-xs text-sky-300 font-semibold text-center">
                 </div>
                 <div class="space-y-1">
-                  <label class="text-[11px] text-slate-400">Stealth Fingerprint:</label>
+                  <label class="text-[11px] text-slate-400">Phiên đăng nhập:</label>
                   <div class="bg-dark-input/60 border border-emerald-900/40 rounded-lg p-2 text-[11px] text-emerald-400 font-mono text-center">
-                    ✓ Ẩn WebDriver 100%
+                    Dùng profile riêng của 𝕏
                   </div>
                 </div>
               </div>

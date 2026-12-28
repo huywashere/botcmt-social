@@ -1,11 +1,15 @@
 import time
 import random
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from core.db import (
     get_setting, set_setting, log_threads_comment,
-    is_threads_post_already_commented, get_recent_threads_logs
+    is_threads_post_already_commented, get_recent_threads_logs,
+    count_sent_comments, recent_sent_comments, log_skipped_post,
+    get_checkpoint_hold, set_checkpoint_hold
 )
+from core.guardrails import post_quality_error, comment_quality_error, is_checkpoint_message, conservative_scan_minutes
+from core.comment_image import selected_comment_image
 from core.ai_engine import AIEngine, is_movie_related
 from core.threads_engine import ThreadsEngine
 from core.telegram_notifier import TelegramNotifier
@@ -17,6 +21,9 @@ class ThreadsWorker:
         self.ui_callback = ui_callback
         self.engine = None
         self.last_scanned_posts = []
+        self.last_stop_reason = ""
+        self.scan_running = False
+        self._scan_lock = threading.Lock()
 
     def notify_ui(self, event_type, data):
         """Gửi thông báo cập nhật về giao diện"""
@@ -40,12 +47,19 @@ class ThreadsWorker:
 
     def count_today_comments(self):
         """Đếm số bình luận Threads đã gửi thành công trong ngày hôm nay"""
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        logs = get_recent_threads_logs(limit=200)
-        return sum(1 for l in logs if l.get("status") == "Đã gửi" and str(l.get("created_at", "")).startswith(today_str))
+        today = datetime.now().date()
+        return count_sent_comments("threads_comment_logs", str(today), str(today + timedelta(days=1)))
 
     def scan_only(self):
         """Chức năng 'Quét thử Threads - chưa gửi' để xem trước danh sách bài cào được và cmt dự kiến"""
+        if get_checkpoint_hold("threads"):
+            self.notify_ui("threads_status", "Threads đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập.")
+            return False
+        with self._scan_lock:
+            if self.is_running or self.scan_running:
+                self.notify_ui("threads_status", "Threads đang quét hoặc tự chạy; hãy đợi lượt hiện tại hoàn tất.")
+                return False
+            self.scan_running = True
         def _job():
             self.notify_ui("threads_status", "Đang quét thảo luận phim trên Threads...")
             engine = ThreadsEngine(headless=True)
@@ -53,15 +67,20 @@ class ThreadsWorker:
                 posts = engine.scan_movie_threads(max_posts=5)
                 self.last_scanned_posts = []
                 for p in posts:
+                    if post_quality_error(p, "threads"):
+                        continue
                     predicted_comment = AIEngine.generate_comment(
                         p["content"],
                         fanpage_name="Flex Phim",
                         platform="Threads",
-                        is_general_post=p.get("is_general_post", False)
+                        is_general_post=p.get("is_general_post", False),
+                        require_ai=True
                     )
                     item = {
                         "post_url": p["url"],
                         "post_snippet": p["content"],
+                        "author": p.get("author", ""),
+                        "posted_at": p.get("posted_at", ""),
                         "comment_content": predicted_comment,
                         "status": "Chưa gửi (Quét thử)",
                         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -70,39 +89,52 @@ class ThreadsWorker:
                     self.notify_ui("threads_new_post_scanned", item)
                 self.notify_ui("threads_status", f"Quét Threads hoàn tất. Tìm thấy {len(self.last_scanned_posts)} bài thảo luận phim.")
             except Exception as e:
+                if is_checkpoint_message(str(e)):
+                    set_checkpoint_hold("threads", str(e))
                 self.notify_ui("threads_status", f"Lỗi quét Threads: {str(e)}")
             finally:
-                engine.close()
+                try:
+                    engine.close()
+                finally:
+                    with self._scan_lock:
+                        self.scan_running = False
 
         threading.Thread(target=_job, daemon=True).start()
+        return True
 
     def start_auto(self):
         """Bắt đầu chu trình tự động cào bài và bình luận thông minh trên Threads"""
-        if self.is_running:
-            return
+        if get_checkpoint_hold("threads"):
+            self.notify_ui("threads_status", "Threads đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập.")
+            return False
+        if not get_setting("gemini_api_key", "").strip():
+            self.notify_ui("threads_status", "Cần cấu hình Gemini API key trước khi bật tự động.")
+            return False
+        with self._scan_lock:
+            if self.is_running or self.scan_running:
+                self.notify_ui("threads_status", "Threads đang quét hoặc tự chạy; hãy đợi lượt hiện tại hoàn tất.")
+                return False
+            self.is_running = True
 
-        self.is_running = True
+        self.last_stop_reason = ""
         set_setting("threads_auto_comment_enabled", "1")
         self.notify_ui("threads_auto_state_changed", True)
 
         def _loop():
             try:
-                # Kiểm tra cookie trước để không bị treo
-                if not ThreadsEngine.check_cookie_login():
-                    self.notify_ui("threads_status", "Bot Threads đang kiểm tra phiên đăng nhập...")
-                    self.engine = ThreadsEngine(headless=True)
-                    is_logged = self.engine.check_is_logged_in()
-                    if not is_logged:
-                        msg = "Chưa đăng nhập Threads! Hãy bấm 'Đăng nhập Threads' trước."
-                        self.notify_ui("threads_status", msg)
-                        self.stop()
-                        return
-                else:
-                    self.engine = ThreadsEngine(headless=True)
+                self.notify_ui("threads_status", "Bot Threads đang kiểm tra phiên đăng nhập...")
+                self.engine = ThreadsEngine(headless=True)
+                if not self.engine.check_is_logged_in():
+                    self.last_stop_reason = "Phiên Threads không hợp lệ hoặc cần xác minh thủ công."
+                    set_checkpoint_hold("threads", self.last_stop_reason)
+                    self.notify_ui("threads_status", self.last_stop_reason)
+                    self.is_running = False
+                    return
 
                 self.notify_ui("threads_status", "Tài khoản Threads đã sẵn sàng! Bắt đầu cào chủ đề phim...")
                 session_start_time = time.time()
                 consecutive_errors = 0
+                empty_scan_streak = 0
 
                 while self.is_running:
                     # 1. Hẹn giờ phiên chạy
@@ -141,6 +173,15 @@ class ThreadsWorker:
                     for p in posts:
                         if not self.is_running:
                             break
+                        if self.count_today_comments() >= daily_limit:
+                            self.notify_ui("threads_status", "Đã đạt giới hạn bình luận trong ngày; dừng gửi.")
+                            self.is_running = False
+                            break
+                        reason = post_quality_error(p, "threads", int(get_setting("max_post_age_hours", "24")))
+                        if reason:
+                            self.notify_ui("threads_status", f"Bỏ qua bài: {reason}")
+                            log_skipped_post("threads_comment_logs", p.get("url", ""), p.get("content", "")[:100], "", reason)
+                            continue
 
                         post_url = p["url"]
                         post_content = p["content"]
@@ -148,11 +189,10 @@ class ThreadsWorker:
                         if is_threads_post_already_commented(post_url):
                             continue
 
-                        # Đảm bảo bài viết bắt buộc phải liên quan đến phim ảnh (dù nhẹ)
-                        if not is_movie_related(post_content):
-                            continue
-
                         is_general = p.get("is_general_post", False)
+                        # Bài ngoài chủ đề chỉ được nhận khi trình quét đánh dấu fallback.
+                        if not is_general and not is_movie_related(post_content):
+                            continue
 
                         # Sinh bình luận thông minh bằng Gemini (nhắc tự nhiên: ghé flexphim, trên flexphim...)
                         if is_general:
@@ -164,12 +204,37 @@ class ThreadsWorker:
                             post_content, 
                             fanpage_name="Flexphim",
                             platform="Threads",
-                            is_general_post=is_general
+                            is_general_post=is_general,
+                            require_ai=True
                         )
+                        reason = comment_quality_error(comment_text, recent_sent_comments("threads_comment_logs"))
+                        if reason:
+                            self.notify_ui("threads_status", f"Bỏ qua bình luận: {reason}")
+                            log_skipped_post("threads_comment_logs", post_url, post_content[:100], comment_text, reason)
+                            continue
 
                         # Thực hiện bình luận trên Threads
                         self.notify_ui("threads_status", f"Đang gửi bình luận vào Threads: {post_url[:35]}...")
-                        success, msg = self.engine.comment_on_thread(post_url, comment_text)
+                        try:
+                            image_path = selected_comment_image()
+                        except ValueError as exc:
+                            self.notify_ui("threads_status", str(exc))
+                            log_skipped_post("threads_comment_logs", post_url, post_content[:100], comment_text, str(exc))
+                            continue
+                        success, msg = self.engine.comment_on_thread(post_url, comment_text, image_path=image_path)
+                        if is_checkpoint_message(msg):
+                            log_threads_comment(post_url, post_content, comment_text, status="Checkpoint", error=msg)
+                            self.last_stop_reason = "Threads yêu cầu xác minh. Hãy xử lý thủ công trong trình duyệt."
+                            set_checkpoint_hold("threads", self.last_stop_reason)
+                            self.notify_ui("threads_status", self.last_stop_reason)
+                            self.is_running = False
+                            break
+                        if "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower():
+                            log_threads_comment(post_url, post_content, comment_text, status="Cần kiểm tra", error=msg)
+                            self.last_stop_reason = "Chưa xác nhận được kết quả gửi. Kiểm tra bài viết thủ công trước khi chạy tiếp."
+                            self.notify_ui("threads_status", self.last_stop_reason)
+                            self.is_running = False
+                            break
 
                         if success:
                             consecutive_errors = 0
@@ -220,10 +285,11 @@ class ThreadsWorker:
 
                             time.sleep(15)
 
-                    if commented_this_round == 0 and self.is_running:
-                        scan_interval = int(get_setting("threads_scan_interval", "2"))
-                        self.notify_ui("threads_status", f"Lượt cào vừa rồi đã xong hoặc chưa có bài mới. Lần cào tiếp sau {scan_interval} phút...")
-                        wait_seconds = max(15, scan_interval * 60)
+                    if self.is_running:
+                        scan_interval = conservative_scan_minutes(get_setting("threads_scan_interval", "10"))
+                        empty_scan_streak = min(3, empty_scan_streak + 1) if commented_this_round == 0 else 0
+                        wait_seconds = scan_interval * 60 * (2 ** max(0, empty_scan_streak - 1))
+                        self.notify_ui("threads_status", f"Lượt quét đã xong. Nghỉ {wait_seconds // 60} phút trước lượt tiếp theo.")
                         for remaining in range(wait_seconds, 0, -1):
                             if not self.is_running:
                                 break
@@ -236,7 +302,11 @@ class ThreadsWorker:
             except Exception as e:
                 err_text = str(e)
                 print("Lỗi tiến trình Threads Worker:", err_text)
-                self.notify_ui("threads_status", f"Lỗi Threads: {err_text}")
+                self.last_stop_reason = ("Threads yêu cầu xác minh. Hãy xử lý thủ công trong trình duyệt."
+                                         if is_checkpoint_message(err_text) else f"Lỗi Threads: {err_text}")
+                if is_checkpoint_message(err_text):
+                    set_checkpoint_hold("threads", self.last_stop_reason)
+                self.notify_ui("threads_status", self.last_stop_reason)
             finally:
                 if self.engine:
                     try:
@@ -245,12 +315,14 @@ class ThreadsWorker:
                         pass
                     self.engine = None
                 self.is_running = False
+                set_setting("threads_auto_comment_enabled", "0")
                 self.notify_ui("threads_auto_state_changed", False)
                 self.notify_ui("threads_countdown", "")
-                self.notify_ui("threads_status", "Hệ thống Threads Auto Bot đã dừng.")
+                self.notify_ui("threads_status", self.last_stop_reason or "Hệ thống Threads Auto Bot đã dừng.")
 
         self.worker_thread = threading.Thread(target=_loop, daemon=True)
         self.worker_thread.start()
+        return True
 
     def stop(self):
         """Dừng tiến trình Threads"""
@@ -258,9 +330,4 @@ class ThreadsWorker:
         self.notify_ui("threads_auto_state_changed", False)
         self.notify_ui("threads_countdown", "")
         self.notify_ui("threads_status", "Đang dừng Threads Auto Bot...")
-        if self.engine:
-            try:
-                self.engine.close()
-            except Exception:
-                pass
-            self.engine = None
+        # The worker closes its own Playwright instance in its finally block.

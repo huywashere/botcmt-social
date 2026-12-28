@@ -4,19 +4,15 @@ import random
 import base64
 import requests
 from core.db import get_setting
+from core.guardrails import checked_ai_comment
 
 CASUAL_BRAND_PHRASES = [
     "ghé web tui flexphim xem phim nè",
     "qua web tui flexphim cày nha",
-    "lên web tui flexphim coi bản nét căng á",
     "ghé web tui flexphim xem phim xả stress đi",
     "qua web tui flexphim kiếm thử nha",
-    "bên web tui flexphim có full á",
     "tối rảnh ghé web tui flexphim cày nè",
-    "coi trên web tui flexphim mượt đét luôn bạn ơi",
-    "vô web tui flexphim xem bao dính á",
     "ghé web tui flexphim xem phim với tui nè",
-    "lên web tui flexphim xem phim mượt đét nè bạn ơi"
 ]
 
 VIETNAMESE_DIACRITICS = set(
@@ -195,7 +191,7 @@ class AIEngine:
     @staticmethod
     def cloak_links(text):
         """Tự động lách link để chống Facebook Ghostban (biến domain.com thành domain chấm com)"""
-        if get_setting("link_cloaking_enabled", "1") == "0":
+        if get_setting("link_cloaking_enabled", "0") == "0":
             return text
 
         # Thay thế https:// hoặc http://
@@ -254,22 +250,24 @@ class AIEngine:
             sample_defaults = [
                 "Phim cuốn xỉu á, ghé web tui flexphim xem phim với tui nè!",
                 "Tối rảnh ghé web tui flexphim xem phim xả stress nha bạn ơi!",
-                "Bộ này bên web tui flexphim có bản nét căng luôn á, ghé cày thử nè!",
-                "Ghé web tui flexphim xem phim bao mượt đét luôn á bạn ơi!",
+                "Bài này làm tui muốn tìm phim cùng chủ đề để xem tối nay!",
+                "Góc nhìn thú vị ghê, tui muốn tìm hiểu thêm về phim này!",
                 "Cuốn thực sự, tối qua web tui flexphim cày phim với tui nha!",
-                "Lên web tui flexphim xem phim mượt đét khỏi lo giật lag nè bạn ơi!"
+                "Nghe bạn kể mà tui tò mò muốn xem phim này quá!"
             ]
             return random.choice(sample_defaults)
         chosen_template = random.choice(lines)
         return AIEngine.parse_spintax(chosen_template)
 
     @classmethod
-    def generate_comment(cls, post_text, fanpage_name="Fanpage", image_url=None, platform="mạng xã hội", is_general_post=False):
+    def generate_comment(cls, post_text, fanpage_name="Fanpage", image_url=None, platform="mạng xã hội", is_general_post=False, require_ai=False):
         """Sinh bình luận thông minh dựa trên nội dung bài viết và hình ảnh đính kèm (Gemini Multimodal Vision)"""
         api_key = get_setting("gemini_api_key", "").strip()
 
         # Nếu không có API Key, dùng Spintax thông minh
         if not api_key:
+            if require_ai:
+                return ""
             return cls.sanitize_comment(cls.cloak_links(cls.get_fallback_comment()))
 
         topic = get_setting("topic", "Phim ảnh, review phim, giải trí")
@@ -279,10 +277,9 @@ class AIEngine:
         chosen_brand_phrase = random.choice(CASUAL_BRAND_PHRASES)
 
         brand_instruction = f"""
-QUY TẮC BẮT BUỘC RỦ GHÉ "WEB TUI XEM PHIM":
-- Bình luận BẮT BUỘC phải khéo léo đề cập rủ ghé web tui xem phim (ví dụ: "{chosen_brand_phrase}").
-- Dùng các cụm từ tự nhiên như: "ghé web tui flexphim xem phim nè", "qua web tui flexphim cày nha", "bên web tui flexphim có full á", "ghé web tui flexphim xem phim với tui nè".
-- TUYỆT ĐỐI KHÔNG viết tên miền hay link web (CẤM viết .top, .com, chấm top, =>, link...). Chỉ dùng chữ "web tui flexphim" hoặc "flexphim".
+Chỉ nhắc đến flexphim nếu liên quan tự nhiên đến nội dung bài (ví dụ: "{chosen_brand_phrase}").
+Không khẳng định phim có sẵn, có bản full, chất lượng hình ảnh hay tốc độ phát nếu bài viết không chứng minh điều đó.
+Không viết tên miền hay liên kết.
 """
 
         vision_instruction = ""
@@ -292,21 +289,15 @@ QUY TẮC BẮT BUỘC RỦ GHÉ "WEB TUI XEM PHIM":
         fallback_style = ""
         if is_general_post:
             fallback_style = """
-ĐẶC BIỆT: Đây là bài viết xu hướng tổng hợp trên mạng xã hội (drama showbiz, tin tức hot, hài hước/meme, tâm sự giới trẻ, thể thao...).
-HƯỚNG DẪN VIẾT BÌNH LUẬN "BẮT TREND" ĐỂ HÚT LƯỢT XEM VÀ TÒ MÒ:
-- Bình luận 1 câu cực ngắn gọn, hài hước, hùa vui hoặc đồng cảm theo nội dung bài viết, sau đó khéo léo chốt rủ tối ghé web tui flexphim xem phim xả stress / chill chill / cày phim cho lành.
-- Cách liên kết tự nhiên siêu dính:
-  + Nếu là bài Drama/Hóng biến: "Drama căng đét luôn, tối lên flexphim cày phim chill chill cho lành nè!" hoặc "Hóng biến ghê á, tối ghé web tui flexphim xem phim xả stress đi b!"
-  + Nếu là bài Hài hước/Meme: "Haha cười xỉu luôn á, tối qua web tui flexphim xem phim với tui nè!" hoặc "Cười bể bụng, tối lên flexphim cày phim tiếp thôi cả nhà!"
-  + Nếu là bài Tâm sự/Cuộc sống/Học tập: "Đồng cảm ghê, tối rảnh ghé web tui flexphim xem phim xả stress nha bạn ơi!"
-  + Nếu là bài Thể thao/Tin tức: "Trận này cháy xỉu, tối ghé web tui flexphim xem phim giải trí tiếp nè!"
+Đây là bài ngoài chủ đề phim. Chỉ bình luận nếu có thể phản hồi đúng một chi tiết cụ thể trong bài.
+Không chèn lời mời xem phim vào chủ đề nhạy cảm, tin tức, khó khăn cá nhân hoặc nội dung không liên quan.
 """
 
         prompt = f"""
 Bạn là: {persona}.
 Chủ đề trọng tâm: {topic}.
 
-Nhiệm vụ: Đọc bài viết sau trên {platform} và viết DUY NHẤT 1 CÂU BÌNH LUẬN SIÊU NGẮN GỌN (từ 8 đến 15 từ).
+Nhiệm vụ: Đọc bài viết sau trên {platform} và viết một câu bình luận ngắn, đúng ngữ cảnh.
 
 Bài viết:
 \"\"\"{post_text}\"\"\"
@@ -315,20 +306,15 @@ Bài viết:
 {fallback_style}
 
 QUY TẮC BẮT BUỘC (TUÂN THỦ 100%):
-1. ĐỘ DÀI: BẮT BUỘC DUY NHẤT 1 CÂU, CỰC KỲ NGẮN GỌN (từ 8 đến 15 từ). Tuyệt đối KHÔNG viết dài dòng lê thê hay 2-3 câu!
+1. ĐỘ DÀI: Một câu ngắn, 8 đến 25 từ. Nhắc một chi tiết cụ thể có trong phần chữ của bài; nếu không hiểu bài, không bình luận.
 2. NGÔN NGỮ GIỚI TRẺ (Gen Z):
    - Xưng hô thân mật: "tui", "bạn ơi", thêm từ cảm thán: "nè", "nha", "á".
-   - Dùng từ lóng tự nhiên của giới trẻ mê phim: "cuốn xỉu", "nét căng", "mượt đét", "bao dính", "xả stress", "cày phim".
-   - Giọng điệu chân thật như một người bạn đang trò chuyện rủ rê xem phim.
+   - Chỉ dùng từ lóng khi hợp với giọng bài viết.
+   - Không giả vờ đã xem phim hoặc biết sự kiện mà bài viết không cung cấp.
 3. {brand_instruction}
-4. CÁC MẪU CÂU CHUẨN ĐỂ HỌC THEO:
-   - "Phim cuốn xỉu á, tối ghé web tui flexphim xem phim nha bạn ơi!"
-   - "Cảnh này bao dính luôn, ghé web tui flexphim xem phim nét căng nè!"
-   - "Bộ này bên web tui flexphim có full á, ghé cày thử xả stress đi bạn ơi!"
-   - "Mê bộ này ghê, tối rảnh ghé web tui flexphim xem phim với tui nè!"
-   - "Coi trên web tui flexphim mượt đét luôn, tối ghé cày nha bạn ơi!"
+4. Viết lời phản hồi riêng cho bài này, không dùng câu mẫu chung.
 5. CẤM TUYỆT ĐỐI: KHÔNG dùng đuôi tên miền (.top, .com, chấm top...), KHÔNG hashtag (#), KHÔNG câu sáo rỗng máy móc. Tối đa 1 icon.
-6. ĐẦU RA: Chỉ trả về đúng 1 câu bình luận, không dấu ngoặc kép, không lời giải thích.
+6. ĐẦU RA: Chỉ trả về một đối tượng JSON với ba trường: should_comment (boolean), evidence (chuỗi trích nguyên văn 8-100 ký tự liên tiếp từ phần chữ bài viết), comment (một câu bình luận). Không thêm Markdown hay giải thích. Bình luận phải nhắc lại ít nhất một từ đặc trưng trong evidence. Nếu không tìm được chi tiết đáng phản hồi, trả về {{"should_comment": false, "evidence": "", "comment": ""}}.
 """
 
         parts = [{"text": prompt}]
@@ -364,7 +350,7 @@ QUY TẮC BẮT BUỘC (TUÂN THỦ 100%):
                 {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE"}
             ],
             "generationConfig": {
-                "temperature": 0.88,
+                "temperature": 0.45,
                 "maxOutputTokens": 1000,
                 "thinkingConfig": {
                     "thinkingBudget": 0
@@ -383,15 +369,14 @@ QUY TẮC BẮT BUỘC (TUÂN THỦ 100%):
                     if candidates:
                         resp_parts = candidates[0].get("content", {}).get("parts", [])
                         if resp_parts:
-                            comment = resp_parts[0].get("text", "").strip()
-                            comment = comment.strip('"').strip("'")
+                            comment = checked_ai_comment(resp_parts[0].get("text", ""), post_text)
                             if comment:
-                                if "flexphim" not in comment.lower():
-                                    comment = f"{comment} Tối rảnh ghé web tui flexphim xem phim nha bạn ơi!"
                                 return cls.sanitize_comment(cls.cloak_links(comment))
             except Exception:
                 continue
 
+        if require_ai:
+            return ""
         return cls.sanitize_comment(cls.cloak_links(cls.get_fallback_comment()))
 
 if __name__ == "__main__":

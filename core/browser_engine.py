@@ -3,9 +3,13 @@ import sys
 import time
 import random
 import asyncio
+import requests
+import urllib.parse
 from playwright.sync_api import sync_playwright
-from core.db import get_setting, log_comment, is_post_already_commented
+from core.db import get_setting, log_comment, is_post_already_commented, claim_scan_slot
 from core.ai_engine import is_vietnamese_text, is_blocked_post, is_movie_related
+from core.guardrails import valid_post_url, checkpoint_reason, confirm_comment_visible, normalize_image_paths
+from core.comment_image import attach_comment_image
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "user_data")
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -100,10 +104,7 @@ class BrowserEngine:
     @staticmethod
     def is_valid_post_url(url):
         """Kiểm tra URL có thực sự là bài viết/video/ảnh hay không (tránh nhầm link trang cá nhân)"""
-        if not url or not url.startswith("https://www.facebook.com"):
-            return False
-        valid_signatures = ["/posts/", "/photo", "/videos/", "/watch", "/permalink/", "story_fbid", "fbid=", "/reel/"]
-        return any(sig in url for sig in valid_signatures)
+        return valid_post_url(url, "facebook")
 
     def __init__(self, headless=True, proxy=None):
         self.headless = headless
@@ -119,10 +120,7 @@ class BrowserEngine:
         """Khởi động trình duyệt với user-data-dir để lưu trữ session vĩnh viễn (Chạy ngầm 100%)"""
         # Nếu có instance trước đó đang giữ lock, đóng trước
         if BrowserEngine._active_instance and BrowserEngine._active_instance != self:
-            try:
-                BrowserEngine._active_instance.close()
-            except Exception:
-                pass
+            raise RuntimeError("Phiên Facebook đang được tác vụ khác sử dụng; hãy đóng phiên đó rồi thử lại")
 
         if self.playwright is None:
             self.playwright = sync_playwright().start()
@@ -227,6 +225,8 @@ class BrowserEngine:
                 self.start()
             self.page.goto("https://www.facebook.com", timeout=30000)
             time.sleep(3)
+            if checkpoint_reason(self.page):
+                return False
             current_url = self.page.url
             if "login" in current_url:
                 return False
@@ -240,22 +240,40 @@ class BrowserEngine:
 
     def scan_newsfeed_posts(self, max_posts=10):
         """Quét các bài viết trên Newsfeed Facebook (tương thích đa giao diện Fanpage lẫn Nick cá nhân)"""
+        remaining = claim_scan_slot("facebook")
+        if remaining:
+            raise RuntimeError(f"Hãy đợi {remaining // 60 + 1} phút trước lượt quét Facebook tiếp theo")
         if not self.page:
             self.start()
 
+        max_posts = max(1, min(int(max_posts), 6))
         posts = []
         try:
             cur_url = self.page.url
-            if not cur_url.startswith("https://www.facebook.com") or "login" in cur_url:
-                self.page.goto("https://www.facebook.com", timeout=45000)
-                time.sleep(4)
+            parsed_url = urllib.parse.urlparse(cur_url)
+            if parsed_url.hostname == "www.facebook.com" and parsed_url.path in {"", "/"}:
+                response = self.page.reload(wait_until="domcontentloaded", timeout=30000)
+            else:
+                response = self.page.goto("https://www.facebook.com", wait_until="domcontentloaded", timeout=30000)
+            if response and response.status in {403, 429}:
+                raise RuntimeError(f"CHECKPOINT_DETECTED: Facebook giới hạn truy cập (HTTP {response.status})")
+            if response and response.status >= 500:
+                raise RuntimeError(f"Facebook tạm lỗi HTTP {response.status}; dừng quét")
+            time.sleep(1.5)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
+            self.page.evaluate("window.scrollTo(0, 0)")
 
             seen_urls = set()
-            # Cuộn sâu nhiều đợt nếu các bài đầu đã từng bình luận
-            for scroll_round in range(3):
-                for _ in range(4):
-                    self.page.evaluate("window.scrollBy(0, 850)")
-                    time.sleep(random.uniform(1.0, 1.6))
+            # Read the initial feed, then at most two additional viewport loads.
+            for scan_round in range(3):
+                if scan_round:
+                    self.page.evaluate("window.scrollBy(0, 650)")
+                    time.sleep(1.0)
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
 
                 # Trích xuất bài viết qua DOM traversal tối ưu, quét từ các điểm neo hành động
                 extracted = self.page.evaluate("""() => {
@@ -299,16 +317,14 @@ class BrowserEngine:
                             }
                         }
 
-                        // Tách nội dung văn bản bài viết
-                        const lines = (card.innerText || '').split('\\n')
-                            .map(l => l.trim())
-                            .filter(l => l.length > 0 && 
-                                !['Facebook', 'Thích', 'Bình luận', 'Chia sẻ', 'Like', 'Comment', 'Share', 'Gửi', 'Xem thêm', '...'].includes(l) &&
-                                !l.startsWith('Đã bày tỏ cảm xúc') && !l.startsWith('Bình luận về bài viết') && !l.startsWith('Comment on')
-                            );
-
-                        const cleanText = lines.slice(0, 10).join(' ');
+                        // Chỉ lấy phần nội dung bài gốc; không ghép bình luận hay nút hành động.
+                        const message = card.querySelector('[data-ad-preview="message"], [data-ad-comet-preview="message"]');
+                        if (!message) continue;
+                        const cleanText = (message.innerText || '').replace(/\\s+/g, ' ').trim();
                         if (cleanText.length < 15) continue;
+
+                        const author = card.querySelector('h2 a, h3 a')?.innerText?.trim() || '';
+                        const postedAt = card.querySelector('time')?.getAttribute('datetime') || '';
 
                         // Tìm ảnh đính kèm bài viết nếu có (cho Gemini Multimodal Vision)
                         const img = card.querySelector('img[src*="scontent"], img[src*="fbcdn"]');
@@ -318,6 +334,8 @@ class BrowserEngine:
                             url: postUrl ? postUrl.split('?')[0] : '',
                             fullUrl: postUrl || '',
                             content: cleanText.slice(0, 400),
+                            author,
+                            posted_at: postedAt,
                             image_url: imgUrl
                         });
                     }
@@ -329,8 +347,8 @@ class BrowserEngine:
                         break
                     raw_url = item.get("fullUrl") or item.get("url") or ""
                     p_url = BrowserEngine.clean_facebook_url(raw_url)
-                    if not p_url or not BrowserEngine.is_valid_post_url(p_url):
-                        p_url = f"https://www.facebook.com/post_snippet_{abs(hash(item['content'][:60]))}"
+                    if not BrowserEngine.is_valid_post_url(p_url):
+                        continue
 
                     if p_url in seen_urls:
                         continue
@@ -352,6 +370,8 @@ class BrowserEngine:
                         posts.append({
                             "url": p_url,
                             "content": item["content"],
+                            "author": item.get("author", ""),
+                            "posted_at": item.get("posted_at", ""),
                             "image_url": item.get("image_url", ""),
                             "source": "Newsfeed"
                         })
@@ -360,6 +380,7 @@ class BrowserEngine:
                     break
         except Exception as e:
             print("Lỗi khi quét Newsfeed:", str(e))
+            raise
 
         return posts
 
@@ -371,24 +392,28 @@ class BrowserEngine:
                 # Thỉnh thoảng khựng lại 0.15 - 0.3s như người đang suy nghĩ
                 time.sleep(random.uniform(0.15, 0.3))
 
-    def comment_on_post(self, post_url, comment_text, fanpage_name=""):
+    def comment_on_post(self, post_url, comment_text, fanpage_name="", image_path="", dry_run=False):
         """Thực hiện bình luận vào bài viết chỉ định"""
+        if not BrowserEngine.is_valid_post_url(post_url):
+            return False, "URL bài viết Facebook không hợp lệ"
         if not self.page:
             self.start()
 
         try:
             # 1. Điều hướng đến bài viết nếu có link cụ thể và hợp lệ
-            if BrowserEngine.is_valid_post_url(post_url):
-                self.page.goto(post_url, timeout=45000)
-                time.sleep(random.uniform(3, 4.5))
+            self.page.goto(post_url, timeout=45000)
+            time.sleep(random.uniform(3, 4.5))
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}"
 
             # Cuộn nhẹ trang như người đang đọc
             self.page.evaluate(f"window.scrollBy(0, {random.randint(200, 450)})")
             time.sleep(random.uniform(1.5, 2.5))
 
             # Thả Like nhẹ như người dùng thật (Warm-up Like chống bot detection)
-            auto_like = get_setting("auto_like_enabled", "1") == "1"
-            if auto_like:
+            auto_like = get_setting("auto_like_enabled", "0") == "1"
+            if auto_like and not dry_run:
                 try:
                     like_btn = self.page.locator('div[aria-label="Thích"], div[aria-label="Like"], div[role="button"]:has-text("Thích")').first
                     if like_btn.count() > 0 and like_btn.is_visible():
@@ -438,36 +463,46 @@ class BrowserEngine:
                     pass
             time.sleep(random.uniform(1.0, 1.8))
 
+            attachment_error = attach_comment_image(input_box, self.page, image_path, "facebook")
+            if attachment_error:
+                return False, attachment_error
+            if not comment_text.strip() and not image_path:
+                return False, "Nội dung bình luận trống"
             # Gõ nội dung bình luận mô phỏng người thật
-            self.human_type(input_box, comment_text)
+            if comment_text.strip():
+                input_box.click(timeout=6000, force=True)
+                self.human_type(input_box, comment_text)
+                if comment_text.strip() not in input_box.inner_text():
+                    return False, "Chữ chưa nằm trong khung bình luận Facebook; chưa gửi"
             time.sleep(random.uniform(1.5, 2.5))
+
+            if dry_run:
+                return True, "Đã kiểm tra ảnh xem trước trong khung bình luận Facebook; chưa gửi"
 
             # Nhấn Enter để gửi bình luận
             self.page.keyboard.press("Enter")
             time.sleep(random.uniform(3, 4.5))
 
-            # Kiểm tra xem nút Gửi (icon máy bay giấy / submit) có cần click thêm không
-            try:
-                send_btn = self.page.locator('div[aria-label="Bình luận"][role="button"], div[aria-label="Comment"][role="button"], div[aria-label="Gửi"][role="button"]').first
-                if send_btn.count() > 0 and send_btn.is_visible():
-                    send_btn.click()
-                    time.sleep(2)
-            except Exception:
-                pass
-
-            return True, "Bình luận thành công"
+            if not comment_text.strip():
+                return False, "Chưa xác nhận được bình luận chỉ có ảnh; kiểm tra bài viết thủ công"
+            return confirm_comment_visible(self.page, post_url, comment_text, "facebook", require_image=bool(image_path))
 
         except Exception as e:
             return False, f"Lỗi thao tác: {str(e)}"
 
     def reply_to_comment_on_post(self, post_url, comment_text):
         """Ưu tiên trả lời (Reply) trực tiếp vào bình luận của người hỏi để bắn thông báo chuông"""
+        if not BrowserEngine.is_valid_post_url(post_url):
+            return False, "URL bài viết Facebook không hợp lệ"
         if not self.page:
             self.start()
 
         try:
             self.page.goto(post_url, timeout=45000)
             time.sleep(random.uniform(3, 5))
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}"
 
             # Cuộn xuống phần bình luận
             self.page.evaluate(f"window.scrollBy(0, {random.randint(300, 550)})")
@@ -490,23 +525,28 @@ class BrowserEngine:
                     time.sleep(random.uniform(1.2, 2.0))
                     self.page.keyboard.press("Enter")
                     time.sleep(random.uniform(3, 4))
-                    return True, "Trả lời (Reply) bình luận thành công"
+                    return confirm_comment_visible(self.page, post_url, comment_text, "facebook")
 
             # Nếu bài chưa có cmt để reply, tự động fallback sang bình luận trực tiếp bài viết
             return self.comment_on_post(post_url, comment_text)
 
         except Exception as e:
-            # Fallback sang comment bình thường nếu gặp lỗi
-            return self.comment_on_post(post_url, comment_text)
+            # The reply might have been submitted already. Never retry blindly.
+            return False, f"Không xác nhận được trả lời: {e}; cần kiểm tra thủ công"
 
     def extract_single_post_content(self, post_url):
         """Mở 1 link bài viết cụ thể và trích xuất nội dung bài viết kèm ảnh (nếu có)"""
+        if not BrowserEngine.is_valid_post_url(post_url):
+            return {"content": "", "image_url": "", "error": "URL bài viết không hợp lệ"}
         if not self.page:
             self.start()
 
         try:
             self.page.goto(post_url, timeout=45000)
             time.sleep(random.uniform(3, 5))
+            reason = checkpoint_reason(self.page)
+            if reason:
+                raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
 
             img_url = ""
             try:
@@ -520,9 +560,10 @@ class BrowserEngine:
 
             # Tìm nội dung bài viết
             selectors = [
+                'div[role="article"] [data-ad-preview="message"]',
+                'div[role="article"] [data-ad-comet-preview="message"]',
                 'div[data-ad-preview="message"]',
-                'div[dir="auto"]',
-                'div[role="article"]'
+                'div[data-ad-comet-preview="message"]',
             ]
             for sel in selectors:
                 loc = self.page.locator(sel).first
@@ -531,11 +572,11 @@ class BrowserEngine:
                     if len(text) > 15:
                         return {"content": text[:500], "image_url": img_url}
 
-            # Fallback lấy text trên body
-            body_text = self.page.locator('body').inner_text()
-            return {"content": body_text[:300], "image_url": img_url}
+            return {"content": "", "image_url": img_url, "error": "Không xác định được nội dung bài viết"}
         except Exception as e:
-            return {"content": f"Không thể lấy nội dung bài viết: {str(e)}", "image_url": ""}
+            if "CHECKPOINT_DETECTED" in str(e):
+                raise
+            return {"content": "", "image_url": "", "error": str(e)}
 
     def run_warmup(self, duration_sec=60):
         """Mô phỏng người thật lướt xem tin tức 60s để làm ấm session (Pre-Action Warm-Up)"""
@@ -562,7 +603,7 @@ class BrowserEngine:
             self.start()
 
         if not page_name:
-            return True, "Không có tên Fanpage"
+            return False, "Chưa chọn Fanpage"
 
         try:
             # 1. Đảm bảo đang ở trang Facebook
@@ -619,7 +660,11 @@ class BrowserEngine:
 
             if switched:
                 time.sleep(4)
-                return True, f"Đã tự động chuyển sang Fanpage: {page_name}"
+                confirmed = self.page.evaluate("""(name) => {
+                    const header = document.querySelector('header, div[role="banner"], [role="navigation"]');
+                    return !!header && header.innerText.toLowerCase().includes(name.toLowerCase());
+                }""", page_name)
+                return (True, f"Đã chuyển sang Fanpage: {page_name}") if confirmed else (False, "Chưa xác nhận được Fanpage đang dùng")
 
             # 5. Nếu chưa thấy, thử click 'Xem tất cả trang cá nhân'
             self.page.evaluate("""() => {
@@ -653,10 +698,97 @@ class BrowserEngine:
             }""", page_name)
 
             time.sleep(3)
-            return True, "Hoàn tất kiểm tra Fanpage"
+            confirmed = self.page.evaluate("""(name) => {
+                const header = document.querySelector('header, div[role="banner"], [role="navigation"]');
+                return !!header && header.innerText.toLowerCase().includes(name.toLowerCase());
+            }""", page_name)
+            return (True, f"Đã chuyển sang Fanpage: {page_name}") if confirmed else (False, "Chưa xác nhận được Fanpage đang dùng")
         except Exception as e:
             print("Lỗi chuyển Fanpage:", str(e))
             return False, str(e)
+
+    def publish_post(self, caption, image_path, fanpage_name, fanpage_url, dry_run=False):
+        """Publish once to a configured Facebook Page; never retry a click."""
+        image_paths = normalize_image_paths(image_path)
+        if not caption or not image_paths:
+            return False, "Thiếu caption hoặc ảnh để đăng", ""
+        parsed = urllib.parse.urlparse(fanpage_url or "")
+        if parsed.scheme != "https" or parsed.hostname not in {"facebook.com", "www.facebook.com"} or parsed.path in {"", "/"}:
+            return False, "Chưa có URL Fanpage hợp lệ; hãy quét và chọn Fanpage trước", ""
+        submitted = False
+        try:
+            switched, message = self.switch_to_fanpage(fanpage_name)
+            if not switched:
+                return False, message, ""
+            self.page.goto(fanpage_url, wait_until="domcontentloaded", timeout=20000)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            composer = self.page.locator(
+                '[aria-label*="Viết bài"], [aria-label*="Write a post"], '
+                '[role="button"]:has-text("Bạn đang nghĩ gì"), '
+                '[role="button"]:has-text("Write something")'
+            ).first
+            if composer.count() == 0:
+                return False, "Không tìm thấy trình soạn bài của Fanpage", ""
+            composer.click(timeout=7000)
+            dialog = self.page.locator('[role="dialog"]').last
+            editor = dialog.locator('[contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"]').first
+            editor.wait_for(timeout=8000)
+            editor.fill(caption)
+            file_input = dialog.locator('input[type="file"]').first
+            if file_input.count() == 0:
+                photo_button = dialog.get_by_role("button", name="Ảnh/video").or_(
+                    dialog.get_by_role("button", name="Photo/video")
+                ).first
+                if photo_button.count() > 0:
+                    photo_button.click(timeout=5000)
+                file_input = dialog.locator('input[type="file"]').first
+            if file_input.count() == 0:
+                return False, "Không tìm thấy nút đính kèm ảnh trong trình soạn Fanpage", ""
+            image_count = dialog.locator("img").count()
+            file_input.set_input_files(list(image_paths))
+            try:
+                self.page.wait_for_function(
+                    "([count, needed]) => [...document.querySelectorAll('[role=dialog]')].at(-1)?.querySelectorAll('img').length >= count + needed",
+                    arg=[image_count, len(image_paths)], timeout=15000,
+                )
+            except Exception:
+                return False, "Chưa xác nhận được ảnh đã gắn vào bài Facebook", ""
+            if caption not in editor.inner_text():
+                return False, "Caption chưa có trong trình soạn Facebook", ""
+            post_button = dialog.get_by_role("button", name="Đăng", exact=True)
+            if post_button.count() == 0:
+                post_button = dialog.get_by_role("button", name="Post", exact=True)
+            if post_button.count() == 0 or not post_button.is_enabled():
+                return False, "Nút đăng Fanpage chưa sẵn sàng", ""
+            if dry_run:
+                return True, "Đã kiểm tra khung soạn Facebook và ảnh xem trước; chưa đăng", ""
+            submitted = True
+            try:
+                post_button.click(timeout=10000)
+            except Exception:
+                pass
+            try:
+                dialog.wait_for(state="hidden", timeout=12000)
+            except Exception:
+                pass
+            self.page.goto(fanpage_url, wait_until="domcontentloaded", timeout=20000)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            try:
+                self.page.get_by_text(caption, exact=True).first.wait_for(timeout=12000)
+                return True, "Đã xác nhận bài đăng trên Fanpage", fanpage_url
+            except Exception:
+                return False, "Chưa xác nhận được bài đăng Facebook; hãy kiểm tra thủ công, không tự gửi lại", ""
+        except Exception as exc:
+            reason = checkpoint_reason(self.page) if self.page else ""
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            if submitted:
+                return False, "Chưa xác nhận được bài đăng Facebook; hãy kiểm tra thủ công, không tự gửi lại", ""
+            return False, f"Không hoàn tất soạn bài Facebook: {exc}", ""
 
     def scan_managed_fanpages(self):
         """Tự động quét danh sách các Fanpage mà tài khoản đang quản lý trên Facebook"""
@@ -691,24 +823,40 @@ class BrowserEngine:
 
     def scan_group_posts(self, group_url, max_posts=6):
         """Quét các bài viết mới nhất trong Hội Nhóm Facebook (Group)"""
-        if not self.page:
-            self.start()
-
+        max_posts = max(1, min(int(max_posts), 6))
         posts = []
         try:
-            self.page.goto(group_url, timeout=45000)
-            time.sleep(4)
+            parsed = urllib.parse.urlparse(group_url or "")
+            if parsed.scheme != "https" or parsed.hostname not in {"facebook.com", "www.facebook.com"} or not parsed.path.startswith("/groups/"):
+                raise ValueError("URL nhóm Facebook không hợp lệ")
+            remaining = claim_scan_slot("facebook")
+            if remaining:
+                raise RuntimeError(f"Hãy đợi {remaining // 60 + 1} phút trước lượt quét Facebook tiếp theo")
+            if not self.page:
+                self.start()
+            response = self.page.goto(group_url, wait_until="domcontentloaded", timeout=30000)
+            if response and response.status in {403, 429}:
+                raise RuntimeError(f"CHECKPOINT_DETECTED: Facebook giới hạn truy cập (HTTP {response.status})")
+            time.sleep(1.5)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
 
-            for _ in range(3):
-                self.page.evaluate("window.scrollBy(0, 700)")
-                time.sleep(random.uniform(1.8, 2.8))
+            self.page.evaluate("window.scrollBy(0, 600)")
+            time.sleep(1.0)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
 
             articles = self.page.locator('div[role="feed"] > div, div[role="article"]').all()
             for article in articles:
                 if len(posts) >= max_posts:
                     break
 
-                text = article.inner_text().strip()
+                message = article.locator('[data-ad-preview="message"], [data-ad-comet-preview="message"]').first
+                if message.count() == 0:
+                    continue
+                text = message.inner_text().strip()
                 if len(text) < 25:
                     continue
 
@@ -726,8 +874,8 @@ class BrowserEngine:
                             post_url = "https://www.facebook.com" + post_url
                         break
 
-                if not post_url:
-                    post_url = f"{group_url}#post_{abs(hash(clean_text[:60]))}"
+                if not BrowserEngine.is_valid_post_url(post_url):
+                    continue
 
                 if not is_vietnamese_text(clean_text):
                     continue
@@ -747,5 +895,6 @@ class BrowserEngine:
                     })
         except Exception as e:
             print("Lỗi quét Group:", str(e))
+            raise
         return posts
 

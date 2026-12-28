@@ -6,6 +6,8 @@ import urllib.parse
 from playwright.sync_api import sync_playwright
 from core.db import get_setting, log_x_comment, is_x_post_already_commented
 from core.ai_engine import is_vietnamese_text, is_blocked_post, is_movie_related
+from core.guardrails import valid_post_url, checkpoint_reason, confirm_comment_visible, normalize_image_paths
+from core.comment_image import attach_comment_image
 
 X_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "x_user_data")
 os.makedirs(X_DATA_DIR, exist_ok=True)
@@ -109,19 +111,7 @@ class XEngine:
             return self.page
 
         if XEngine._active_instance and XEngine._active_instance != self:
-            try:
-                XEngine._active_instance.close()
-            except Exception:
-                pass
-
-        # Xóa lock file nếu còn sót lại
-        lock_file = os.path.join(X_DATA_DIR, "SingletonLock")
-        if os.path.exists(lock_file):
-            XEngine.close_conflicting_chrome()
-            try:
-                os.remove(lock_file)
-            except Exception:
-                pass
+            raise RuntimeError("Phiên 𝕏 đang được tác vụ khác sử dụng; hãy đóng phiên đó rồi thử lại")
 
         self.playwright = sync_playwright().start()
 
@@ -160,7 +150,6 @@ class XEngine:
             except Exception as e:
                 if attempt == 2:
                     raise e
-                XEngine.close_conflicting_chrome()
                 time.sleep(2.0)
 
         XEngine._active_instance = self
@@ -303,13 +292,6 @@ class XEngine:
     def open_for_login(self):
         """Mở cửa sổ Chrome thật để người dùng tự do đăng nhập X (Twitter) và ghi nhớ phiên vĩnh viễn"""
         self.close()
-        lock_file = os.path.join(X_DATA_DIR, "SingletonLock")
-        if os.path.exists(lock_file):
-            try:
-                os.remove(lock_file)
-            except Exception:
-                pass
-
         chrome_path = XEngine.get_system_chrome_path()
         if chrome_path:
             import subprocess
@@ -329,14 +311,12 @@ class XEngine:
 
     def check_is_logged_in(self):
         """Kiểm tra xem tài khoản X đã được đăng nhập chưa"""
-        # Kiểm tra cookie trước tiên (nhanh 5ms không cần đợi mạng)
-        if XEngine.check_cookie_login():
-            return True
-
         self.start()
         try:
             self.page.goto(f"{BASE_URL}/home", wait_until="domcontentloaded", timeout=15000)
             time.sleep(2.5)
+            if checkpoint_reason(self.page):
+                return False
 
             current_url = self.page.url.lower()
             if "login" in current_url or "i/flow" in current_url:
@@ -353,10 +333,68 @@ class XEngine:
                 return True
 
             return False
+
         except Exception as e:
             print("Lỗi kiểm tra trạng thái login X:", str(e))
             return False
 
+    def publish_post(self, caption, image_path, dry_run=False):
+        """Publish one image post on X and verify it appears on the profile."""
+        image_paths = normalize_image_paths(image_path)
+        if not caption or len(caption) > 280 or not image_paths:
+            return False, "Caption X quá dài hoặc thiếu ảnh", ""
+        submitted = False
+        try:
+            self.start()
+            self.page.goto(f"{BASE_URL}/home", wait_until="domcontentloaded", timeout=18000)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            profile_href = self.page.locator('[data-testid="AppTabBar_Profile_Link"]').first.get_attribute("href", timeout=5000)
+            if not profile_href or not profile_href.startswith("/"):
+                return False, "Không xác định được trang cá nhân X", ""
+            self.page.goto(f"{BASE_URL}/compose/post", wait_until="domcontentloaded", timeout=18000)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            editor = self.page.locator('[data-testid="tweetTextarea_0"][contenteditable="true"]').first
+            editor.wait_for(timeout=8000)
+            editor.fill(caption)
+            file_input = self.page.locator('input[type="file"][accept*="image"]').first
+            file_input.set_input_files(list(image_paths), timeout=8000)
+            self.page.wait_for_function(
+                "needed => document.querySelectorAll('[data-testid=attachments] img, [data-testid=tweetPhoto] img').length >= needed",
+                arg=len(image_paths), timeout=15000,
+            )
+            if caption not in editor.inner_text():
+                return False, "Caption chưa có trong trình soạn X", ""
+            button = self.page.locator('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]').first
+            if not button.is_enabled():
+                return False, "Nút đăng X chưa sẵn sàng", ""
+            if dry_run:
+                return True, "Đã kiểm tra khung soạn X và ảnh xem trước; chưa đăng", ""
+            submitted = True
+            try:
+                button.click(timeout=10000)
+            except Exception:
+                pass
+            profile_url = f"{BASE_URL}{profile_href}"
+            self.page.goto(profile_url, wait_until="domcontentloaded", timeout=18000)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            try:
+                self.page.get_by_text(caption, exact=True).first.wait_for(timeout=12000)
+                return True, "Đã xác nhận bài đăng trên trang cá nhân X", profile_url
+            except Exception:
+                return False, "Chưa xác nhận được bài đăng X; hãy kiểm tra thủ công, không tự gửi lại", ""
+        except Exception as exc:
+            reason = checkpoint_reason(self.page) if self.page else ""
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            if submitted:
+                return False, "Chưa xác nhận được bài đăng X; hãy kiểm tra thủ công, không tự gửi lại", ""
+            return False, f"Không hoàn tất soạn bài X: {exc}", ""
     def scan_movie_tweets(self, keywords=None, max_posts=10):
         """
         Tự động tìm kiếm các bài thảo luận về phim ảnh trên X (Twitter).
@@ -399,11 +437,9 @@ class XEngine:
                 time.sleep(random.uniform(2.5, 3.5))
 
                 # Kiểm tra Checkpoint / Cloudflare xác minh
-                if get_setting("x_checkpoint_protection", "1") == "1":
-                    is_cp, cp_reason = self.detect_checkpoint()
-                    if is_cp:
-                        print(f"[X CẢNH BÁO KHẨN CẤP] {cp_reason}")
-                        raise Exception(f"CHECKPOINT_DETECTED: {cp_reason}")
+                is_cp, cp_reason = self.detect_checkpoint()
+                if is_cp:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: {cp_reason}")
 
                 # Lướt nhẹ 2 lần để tải thêm tweet mới
                 for _ in range(2):
@@ -417,7 +453,8 @@ class XEngine:
                         break
 
                     # Tìm link tweet permalink /username/status/id
-                    status_link = article.query_selector('a[href*="/status/"]')
+                    # Permalink ở mốc thời gian thuộc Tweet chính, tránh nhầm Quote Tweet.
+                    status_link = article.query_selector('a[href*="/status/"]:has(time)')
                     if not status_link:
                         continue
 
@@ -427,6 +464,8 @@ class XEngine:
 
                     full_url = href if href.startswith("http") else f"{BASE_URL}{href}"
                     clean_url = full_url.split("?")[0].replace("twitter.com", "x.com")
+                    if not valid_post_url(clean_url, "x"):
+                        continue
 
                     if clean_url in seen_urls:
                         continue
@@ -452,9 +491,6 @@ class XEngine:
                             snippet = text_el.inner_text().strip()
                     except Exception:
                         pass
-
-                    if not snippet:
-                        snippet = article.inner_text().strip()
 
                     snippet_clean = snippet.replace("\n", " ").strip()
                     if len(snippet_clean) < 15:
@@ -490,12 +526,16 @@ class XEngine:
                         "url": clean_url,
                         "content": snippet_clean[:280],
                         "author": author[:50],
+                        "posted_at": (article.query_selector("time").get_attribute("datetime")
+                                      if article.query_selector("time") else ""),
                         "keyword": kw,
                         "is_general_post": not is_movie
                     })
 
             except Exception as e:
                 print(f"Lỗi quét 𝕏 với từ khóa '{kw}':", str(e))
+                if "CHECKPOINT_DETECTED" in str(e):
+                    raise
                 continue
 
         # NẾU KHÔNG CÓ TWEET PHIM NÀO HOẶC ĐÃ BÌNH LUẬN HẾT:
@@ -506,11 +546,9 @@ class XEngine:
                 self.page.goto(f"{BASE_URL}/home", wait_until="domcontentloaded", timeout=18000)
                 time.sleep(random.uniform(2.5, 3.5))
 
-                if get_setting("x_checkpoint_protection", "1") == "1":
-                    is_cp, cp_reason = self.detect_checkpoint()
-                    if is_cp:
-                        print(f"[X CẢNH BÁO KHẨN CẤP] {cp_reason}")
-                        raise Exception(f"CHECKPOINT_DETECTED: {cp_reason}")
+                is_cp, cp_reason = self.detect_checkpoint()
+                if is_cp:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: {cp_reason}")
 
                 for _ in range(3):
                     self.page.mouse.wheel(0, random.randint(500, 900))
@@ -521,7 +559,7 @@ class XEngine:
                     if len(scanned_results) >= max_posts:
                         break
 
-                    status_link = article.query_selector('a[href*="/status/"]')
+                    status_link = article.query_selector('a[href*="/status/"]:has(time)')
                     if not status_link:
                         continue
 
@@ -531,6 +569,8 @@ class XEngine:
 
                     full_url = href if href.startswith("http") else f"{BASE_URL}{href}"
                     clean_url = full_url.split("?")[0].replace("twitter.com", "x.com")
+                    if not valid_post_url(clean_url, "x"):
+                        continue
 
                     if clean_url in seen_urls or is_x_post_already_commented(clean_url):
                         continue
@@ -551,9 +591,6 @@ class XEngine:
                             snippet = text_el.inner_text().strip()
                     except Exception:
                         pass
-
-                    if not snippet:
-                        snippet = article.inner_text().strip()
 
                     snippet_clean = snippet.replace("\n", " ").strip()
                     if len(snippet_clean) < 15:
@@ -587,22 +624,27 @@ class XEngine:
                         "url": clean_url,
                         "content": snippet_clean[:280],
                         "author": author[:50],
+                        "posted_at": (article.query_selector("time").get_attribute("datetime")
+                                      if article.query_selector("time") else ""),
                         "keyword": "Bảng tin Hot (Dành cho bạn)",
                         "is_general_post": not is_movie
                     })
             except Exception as e:
                 print("[X] Lỗi cào bảng tin tweet thường:", str(e))
+                if "CHECKPOINT_DETECTED" in str(e):
+                    raise
 
         return scanned_results
 
-    def comment_on_tweet(self, tweet_url, comment_text):
+    def comment_on_tweet(self, tweet_url, comment_text, image_path="", dry_run=False):
         """
         Điều hướng tới Tweet X và thực hiện bình luận thông minh chuẩn xác 100%.
         Đảm bảo nhập đầy đủ nội dung chữ vào ô soạn thảo và bấm nút Đăng thành công.
         """
-        if not comment_text or not comment_text.strip():
-            from core.ai_engine import AIEngine
-            comment_text = AIEngine.get_fallback_comment()
+        if not valid_post_url(tweet_url, "x"):
+            return False, "URL Tweet không hợp lệ"
+        if not comment_text.strip() and not image_path:
+            return False, "Nội dung bình luận trống"
 
         # Kiểm tra trước khi mở trình duyệt
         if is_blocked_post(url=tweet_url):
@@ -638,11 +680,9 @@ class XEngine:
                 return False, "Trang thuộc danh sách chặn né bình luận (chợ phim, tô phim, sofaflix, mâm phim, vườn phim...)"
 
             # VŨ KHÍ ANTI-BAN 1: Tự động phát hiện Checkpoint/Khóa tài khoản 𝕏 và ngắt khẩn cấp
-            if get_setting("x_checkpoint_protection", "1") == "1":
-                is_cp, cp_reason = self.detect_checkpoint()
-                if is_cp:
-                    print(f"[X CẢNH BÁO KHẨN CẤP] {cp_reason}")
-                    return False, f"CHECKPOINT_DETECTED: {cp_reason}"
+            is_cp, cp_reason = self.detect_checkpoint()
+            if is_cp:
+                return False, f"CHECKPOINT_DETECTED: {cp_reason}"
 
             # VŨ KHÍ ANTI-BAN 2: Mô phỏng hành vi người thật dừng đọc bài (Human Dwell Time)
             if get_setting("x_human_dwell_enabled", "1") == "1":
@@ -657,7 +697,7 @@ class XEngine:
                     pass
 
             # 1. Tự động thả Tim (Like) Tweet trước khi bình luận (nếu bật)
-            if get_setting("auto_like_enabled", "1") == "1":
+            if not dry_run and get_setting("auto_like_enabled", "0") == "1":
                 try:
                     like_btn = (tweet_el or self.page).query_selector('button[data-testid="like"]')
                     if like_btn:
@@ -720,37 +760,34 @@ class XEngine:
             input_box.evaluate('el => { el.focus(); }')
             time.sleep(0.3)
 
-            # Nhập nội dung bằng keyboard.insert_text (tương thích 100% với React / Draft.js / Lexical)
-            try:
-                self.page.keyboard.insert_text(comment_text)
-            except Exception:
+            attachment_error = attach_comment_image(container, self.page, image_path, "x")
+            if attachment_error:
+                return False, attachment_error
+            if comment_text.strip():
+                input_box.click(force=True)
+                # Nhập nội dung bằng keyboard.insert_text (tương thích React / Draft.js)
                 try:
-                    self.page.keyboard.type(comment_text, delay=random.randint(15, 25))
+                    self.page.keyboard.insert_text(comment_text)
                 except Exception:
-                    pass
+                    try:
+                        self.page.keyboard.type(comment_text, delay=random.randint(15, 25))
+                    except Exception:
+                        pass
 
-            time.sleep(1.0)
-
-            # 4. KIỂM TRA CHẶT CHẼ: ĐẢM BẢO CHỮ ĐÃ VÀO Ô SOẠN THẢO
-            content_in_box = input_box.evaluate('el => (el.innerText || el.textContent || "").trim()')
-            if not content_in_box or len(content_in_box) < 4:
-                print("[X] Chữ chưa vào ô, thử phương án nhập cấp 2...")
-                try:
-                    input_box.click()
-                    self.page.keyboard.press("Control+A")
-                    self.page.keyboard.press("Backspace")
-                    time.sleep(0.2)
-                    for char in comment_text:
-                        self.page.keyboard.insert_text(char)
-                        time.sleep(random.uniform(0.015, 0.035))
-                except Exception:
-                    pass
-                time.sleep(0.8)
+                time.sleep(1.0)
                 content_in_box = input_box.evaluate('el => (el.innerText || el.textContent || "").trim()')
-
-            # Nếu vẫn không có chữ trong ô, báo lỗi rõ ràng chứ không báo cmt thành công giả
-            if not content_in_box or len(content_in_box) < 4:
-                return False, "Không thể điền nội dung bình luận vào ô soạn thảo 𝕏."
+                if not content_in_box or len(content_in_box) < 4:
+                    try:
+                        input_box.click()
+                        self.page.keyboard.press("Control+A")
+                        self.page.keyboard.press("Backspace")
+                        for char in comment_text:
+                            self.page.keyboard.insert_text(char)
+                    except Exception:
+                        pass
+                    content_in_box = input_box.evaluate('el => (el.innerText || el.textContent || "").trim()')
+                if not content_in_box:
+                    return False, "Không thể điền nội dung bình luận vào ô soạn thảo 𝕏."
 
             # 5. TÌM NÚT ĐĂNG (TWEET / REPLY BUTTON)
             post_btn = container.query_selector('button[data-testid="tweetButton"]')
@@ -772,32 +809,29 @@ class XEngine:
                         break
                     time.sleep(0.5)
 
+                if post_btn.get_attribute("aria-disabled") == "true" or post_btn.get_attribute("disabled") is not None:
+                    return False, "Nút gửi bình luận X chưa sẵn sàng; chưa gửi"
+
+                if dry_run:
+                    return True, "Đã kiểm tra ảnh xem trước và nút gửi bình luận X; chưa gửi"
+
                 try:
                     post_btn.click(timeout=6000)
                 except Exception:
-                    try:
-                        post_btn.evaluate('el => el.click()')
-                    except Exception:
-                        self.page.keyboard.press("Control+Enter")
+                    # A timed-out click can still have submitted. Verify, never click twice.
+                    if not comment_text.strip():
+                        return False, "Chưa xác nhận được bình luận chỉ có ảnh; kiểm tra bài viết thủ công"
+                    return confirm_comment_visible(self.page, tweet_url, comment_text, "x", require_image=bool(image_path))
             else:
+                if dry_run:
+                    return False, "Không tìm thấy nút gửi trong khung bình luận X"
                 self.page.keyboard.press("Control+Enter")
 
             time.sleep(random.uniform(3.0, 4.5))
 
-            # Nếu dùng dialog, kiểm tra xem dialog đã đóng chưa
-            if dialog:
-                dialog_still = self.page.query_selector('div[role="dialog"]')
-                if dialog_still:
-                    try:
-                        post_btn_still = dialog_still.query_selector('button[data-testid="tweetButton"]')
-                        if post_btn_still:
-                            post_btn_still.click()
-                    except Exception:
-                        self.page.keyboard.press("Control+Enter")
-                    time.sleep(2.0)
-
-            print(f"[X] Đã gửi bình luận thành công cho Tweet: {tweet_url} | Nội dung: {comment_text}")
-            return True, "Đã gửi bình luận 𝕏 thành công"
+            if not comment_text.strip():
+                return False, "Chưa xác nhận được bình luận chỉ có ảnh; kiểm tra bài viết thủ công"
+            return confirm_comment_visible(self.page, tweet_url, comment_text, "x", require_image=bool(image_path))
 
         except Exception as e:
             err_msg = str(e)

@@ -10,6 +10,10 @@ cookies.json
 # SQLite Database & Caches
 *.db
 bot_database.db
+threads_post_images/
+social_post_images/
+comment_images/
+flexphim_user_data/
 __pycache__/
 */__pycache__/
 *.pyc

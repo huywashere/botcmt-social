@@ -1,13 +1,16 @@
 import time
 import random
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from core.db import (
     get_setting, set_setting, log_comment, 
     is_post_already_commented, get_recent_logs,
     get_pending_target_urls, mark_post_status,
-    get_selected_fanpage
+    get_selected_fanpage, count_sent_comments, recent_sent_comments, log_skipped_post,
+    get_checkpoint_hold, set_checkpoint_hold, claim_scan_slot
 )
+from core.guardrails import post_quality_error, comment_quality_error, is_checkpoint_message, conservative_scan_minutes
+from core.comment_image import selected_comment_image
 from core.ai_engine import AIEngine, is_movie_related
 from core.browser_engine import BrowserEngine
 from core.telegram_notifier import TelegramNotifier
@@ -19,6 +22,9 @@ class BotWorker:
         self.ui_callback = ui_callback
         self.browser = None
         self.last_scanned_posts = []
+        self.last_stop_reason = ""
+        self.scan_running = False
+        self._scan_lock = threading.Lock()
 
     def notify_ui(self, event_type, data):
         """Gửi thông báo cập nhật về giao diện"""
@@ -42,6 +48,14 @@ class BotWorker:
 
     def scan_only(self):
         """Chức năng 'Quét thử - chưa gửi' để xem trước danh sách bài và cmt dự kiến"""
+        if get_checkpoint_hold("facebook"):
+            self.notify_ui("status", "Facebook đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập.")
+            return False
+        with self._scan_lock:
+            if self.is_running or self.scan_running:
+                self.notify_ui("status", "Facebook đang quét hoặc tự chạy; hãy đợi lượt hiện tại hoàn tất.")
+                return False
+            self.scan_running = True
         def _job():
             self.notify_ui("status", "Đang quét bài viết ngầm...")
             browser = BrowserEngine(headless=True)
@@ -49,45 +63,70 @@ class BotWorker:
                 posts = browser.scan_newsfeed_posts(max_posts=5)
                 self.last_scanned_posts = []
                 for p in posts:
+                    if post_quality_error(p, "facebook"):
+                        continue
                     # Tạo bình luận mẫu bằng AI
-                    predicted_comment = AIEngine.generate_comment(p["content"])
+                    predicted_comment = AIEngine.generate_comment(p["content"], require_ai=True)
                     item = {
-                        "url": p["url"],
-                        "content": p["content"],
-                        "predicted_comment": predicted_comment,
+                        "post_url": p["url"],
+                        "post_snippet": p["content"],
+                        "author": p.get("author", ""),
+                        "posted_at": p.get("posted_at", ""),
+                        "comment_content": predicted_comment,
                         "status": "Chưa gửi (Quét thử)"
                     }
                     self.last_scanned_posts.append(item)
                     self.notify_ui("new_post_scanned", item)
                 self.notify_ui("status", f"Quét thử hoàn tất. Tìm thấy {len(self.last_scanned_posts)} bài viết.")
             except Exception as e:
+                if is_checkpoint_message(str(e)):
+                    set_checkpoint_hold("facebook", str(e))
                 self.notify_ui("status", f"Lỗi quét thử: {str(e)}")
             finally:
-                browser.close()
+                try:
+                    browser.close()
+                finally:
+                    with self._scan_lock:
+                        self.scan_running = False
 
         threading.Thread(target=_job, daemon=True).start()
+        return True
 
     def count_today_comments(self):
         """Đếm số bình luận đã gửi thành công trong ngày hôm nay"""
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        logs = get_recent_logs(limit=200)
-        return sum(1 for l in logs if l.get("status") == "Đã gửi" and str(l.get("created_at", "")).startswith(today_str))
+        today = datetime.now().date()
+        return count_sent_comments("comment_logs", str(today), str(today + timedelta(days=1)))
 
     def start_auto(self):
         """Bắt đầu chu trình tự động bình luận theo lịch"""
-        if self.is_running:
-            return
+        if get_checkpoint_hold("facebook"):
+            self.notify_ui("status", "Facebook đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập.")
+            return False
+        if not get_setting("gemini_api_key", "").strip():
+            self.notify_ui("status", "Cần cấu hình Gemini API key để tạo bình luận theo ngữ cảnh trước khi bật tự động.")
+            return False
+        with self._scan_lock:
+            if self.is_running or self.scan_running:
+                self.notify_ui("status", "Facebook đang quét hoặc tự chạy; hãy đợi lượt hiện tại hoàn tất.")
+                return False
+            self.is_running = True
 
-        self.is_running = True
+        self.last_stop_reason = ""
         set_setting("auto_comment_enabled", "1")
         self.notify_ui("auto_state_changed", True)
 
         def _loop():
             self.browser = BrowserEngine(headless=True)
             self.notify_ui("status", "Hệ thống tự động bình luận đã khởi động ngầm...")
+            if not self.browser.check_is_logged_in():
+                self.last_stop_reason = "Phiên Facebook không hợp lệ hoặc cần xác minh thủ công."
+                set_checkpoint_hold("facebook", self.last_stop_reason)
+                self.notify_ui("status", self.last_stop_reason)
+                return
             
             session_start_time = time.time()
             consecutive_errors = 0
+            empty_scan_streak = 0
 
             # Cấu hình danh sách Fanpage xoay vòng
             fanpages_raw = get_setting("fanpage_rotation_list", "Flexphim").strip()
@@ -98,9 +137,15 @@ class BotWorker:
 
             # 1. TỰ ĐỘNG CHUYỂN ĐỔI SANG FANPAGE ĐẠI DIỆN TRƯỚC TIÊN (NGAY KHI MỞ)
             active_page = get_selected_fanpage() or (fanpages[0] if fanpages else "Flexphim")
+            if active_page in fanpages:
+                current_page_idx = fanpages.index(active_page)
             if active_page:
                 self.notify_ui("status", f"Đang tự động chuyển đổi danh tính sang Fanpage '{active_page}'...")
-                self.browser.switch_to_fanpage(active_page)
+                switched, message = self.browser.switch_to_fanpage(active_page)
+                if not switched:
+                    self.last_stop_reason = f"Dừng trước khi gửi: {message}"
+                    self.notify_ui("status", self.last_stop_reason)
+                    return
 
             # 2. Chế độ làm ấm session trên chính Fanpage (Warm-Up nhẹ 10s)
             if get_setting("warmup_enabled", "0") == "1":
@@ -143,7 +188,11 @@ class BotWorker:
 
                 if source_type == "custom_urls":
                     self.notify_ui("status", "Đang lấy danh sách bài viết từ URL chỉ định...")
-                    pending_targets = get_pending_target_urls(limit=5)
+                    pending_targets = get_pending_target_urls(limit=2)
+                    if pending_targets:
+                        remaining = claim_scan_slot("facebook")
+                        if remaining:
+                            raise RuntimeError(f"Hãy đợi {remaining // 60 + 1} phút trước lượt quét Facebook tiếp theo")
                     for item in pending_targets:
                         target_url = item["post_url"]
                         self.notify_ui("status", f"Đang trích xuất nội dung bài: {target_url[:35]}...")
@@ -186,11 +235,6 @@ class BotWorker:
                         continue
                     if blacklist and any(bad in post_content.lower() for bad in blacklist):
                         continue
-                    if max_age_hours > 0:
-                        first_snippet = post_content[:150].lower()
-                        is_old = any(sig in first_snippet for sig in ["2 ngày", "3 ngày", "4 ngày", "5 ngày", "6 ngày", "1 tuần", "2 tuần", "1 tháng"])
-                        if is_old:
-                            continue
                     valid_posts.append(p)
 
                 # 1. BẮT BUỘC bài viết phải chung chủ đề hoặc liên quan tới phim ảnh (dù liên quan nhẹ)
@@ -210,6 +254,17 @@ class BotWorker:
                     if not self.is_running:
                         break
 
+                    if self.count_today_comments() >= daily_limit:
+                        self.notify_ui("status", "Đã đạt giới hạn bình luận trong ngày; dừng gửi.")
+                        self.is_running = False
+                        break
+
+                    reason = post_quality_error(p, "facebook", max_age_hours)
+                    if reason:
+                        self.notify_ui("status", f"Bỏ qua bài: {reason}")
+                        log_skipped_post("comment_logs", p.get("url", ""), p.get("content", "")[:100], "", reason, active_page)
+                        continue
+
                     post_content = p["content"]
                     post_url = p["url"]
                     is_general = p not in movie_posts
@@ -228,8 +283,14 @@ class BotWorker:
                         current_fanpage_name, 
                         image_url=p.get("image_url", ""),
                         platform="Facebook",
-                        is_general_post=is_general
+                        is_general_post=is_general,
+                        require_ai=True
                     )
+                    reason = comment_quality_error(comment_text, recent_sent_comments("comment_logs"))
+                    if reason:
+                        self.notify_ui("status", f"Bỏ qua bình luận: {reason}")
+                        log_skipped_post("comment_logs", post_url, post_content[:100], comment_text, reason, current_fanpage_name)
+                        continue
 
                     # Gửi thông tin về UI
                     self.notify_ui("current_processing", {
@@ -239,25 +300,30 @@ class BotWorker:
                         "page": current_fanpage_name
                     })
 
-                    # Chọn chế độ: Bình luận bài viết hoặc Trả lời bình luận
-                    comment_mode = get_setting("comment_mode", "both")
-                    self.notify_ui("status", f"Đang mô phỏng người thật tương tác vào bài: {post_url[:35]}...")
-                    
-                    if comment_mode == "reply":
-                        success, msg = self.browser.reply_to_comment_on_post(post_url, comment_text)
-                    elif comment_mode == "both":
-                        if random.random() < 0.5:
-                            success, msg = self.browser.reply_to_comment_on_post(post_url, comment_text)
-                        else:
-                            success, msg = self.browser.comment_on_post(post_url, comment_text)
-                    else:
-                        success, msg = self.browser.comment_on_post(post_url, comment_text)
+                    self.notify_ui("status", f"Đang gửi bình luận vào bài: {post_url[:35]}...")
+                    try:
+                        image_path = selected_comment_image()
+                    except ValueError as exc:
+                        self.notify_ui("status", str(exc))
+                        log_skipped_post("comment_logs", post_url, post_content[:100], comment_text, str(exc), current_fanpage_name)
+                        continue
+                    success, msg = self.browser.comment_on_post(post_url, comment_text, image_path=image_path)
 
-                    status_str = "Đã gửi" if success else "Lỗi"
+                    if is_checkpoint_message(msg):
+                        self.last_stop_reason = "Facebook yêu cầu xác minh. Hãy xử lý thủ công trong trình duyệt."
+                        set_checkpoint_hold("facebook", self.last_stop_reason)
+                        self.notify_ui("status", self.last_stop_reason)
+                        self.is_running = False
+                    uncertain = "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower()
+                    status_str = "Đã gửi" if success else ("Cần kiểm tra" if uncertain else "Lỗi")
                     if success:
                         commented_this_round += 1
                     log_comment(post_url, post_content[:100], comment_text, current_fanpage_name, status_str, msg)
                     mark_post_status(post_url, "sent" if success else "failed")
+                    if uncertain:
+                        self.last_stop_reason = "Chưa xác nhận được kết quả gửi. Hãy kiểm tra bài viết thủ công trước khi chạy tiếp."
+                        self.notify_ui("status", self.last_stop_reason)
+                        self.is_running = False
 
                     # Gửi thông báo Telegram nếu được bật
                     if success and get_setting("telegram_alerts_enabled", "0") == "1":
@@ -290,13 +356,19 @@ class BotWorker:
                     })
 
                     # Kiểm tra xoay vòng Fanpage
-                    if fanpages and len(fanpages) > 1 and success:
+                    if rotate_threshold > 0 and fanpages and len(fanpages) > 1 and success:
                         current_page_comments_count += 1
                         if current_page_comments_count >= rotate_threshold:
                             current_page_idx = (current_page_idx + 1) % len(fanpages)
                             next_page = fanpages[current_page_idx]
                             self.notify_ui("status", f"Đạt ngưỡng {rotate_threshold} cmt. Đang tự động đổi danh tính sang Fanpage: '{next_page}'...")
-                            self.browser.switch_to_fanpage(next_page)
+                            switched, message = self.browser.switch_to_fanpage(next_page)
+                            if not switched:
+                                self.last_stop_reason = f"Dừng trước khi gửi bài tiếp: {message}"
+                                self.notify_ui("status", self.last_stop_reason)
+                                self.is_running = False
+                                break
+                            active_page = next_page
                             current_page_comments_count = 0
 
                     # Nghỉ ngẫu nhiên giữa 2 lần bình luận (~2 phút theo cấu hình)
@@ -312,13 +384,14 @@ class BotWorker:
                         self.notify_ui("countdown", f"Chờ bài tiếp theo: {mins}p {s:02d}s")
                         time.sleep(1)
 
-                # Sau khi hết lượt bài, chờ theo scan_interval (nếu không có bài mới chỉ chờ 15s để cuộn tiếp)
-                scan_minutes = int(get_setting("scan_interval", "2"))
-                wait_seconds = (scan_minutes * 60) if commented_this_round > 0 else 15
+                # Nghỉ tối thiểu theo scan_interval; tăng thời gian nghỉ khi liên tiếp không có bình luận.
+                scan_minutes = conservative_scan_minutes(get_setting("scan_interval", "10"))
+                empty_scan_streak = min(3, empty_scan_streak + 1) if commented_this_round == 0 else 0
+                wait_seconds = scan_minutes * 60 * (2 ** max(0, empty_scan_streak - 1))
                 if commented_this_round == 0:
-                    self.notify_ui("status", "Đang cuộn sâu tìm các bài viết mới chưa từng bình luận...")
+                    self.notify_ui("status", f"Chưa có bình luận phù hợp. Nghỉ {wait_seconds // 60} phút trước lượt quét tiếp.")
                 else:
-                    self.notify_ui("status", f"Đã bình luận xong lượt này ({commented_this_round} bài). Lần quét tiếp sau {scan_minutes} phút...")
+                    self.notify_ui("status", f"Đã bình luận xong lượt này ({commented_this_round} bài). Lần quét tiếp sau {wait_seconds // 60} phút...")
 
                 for sec in range(wait_seconds, 0, -1):
                     if not self.is_running:
@@ -333,10 +406,32 @@ class BotWorker:
 
             if self.browser:
                 self.browser.close()
-            self.notify_ui("status", "Đã dừng tự động bình luận.")
+            self.notify_ui("status", self.last_stop_reason or "Đã dừng tự động bình luận.")
 
-        self.worker_thread = threading.Thread(target=_loop, daemon=True)
+        def _safe_loop():
+            try:
+                _loop()
+            except Exception as exc:
+                if is_checkpoint_message(str(exc)):
+                    self.last_stop_reason = "Facebook yêu cầu đăng nhập hoặc xác minh. Bot đã dừng để xử lý thủ công."
+                    set_checkpoint_hold("facebook", self.last_stop_reason)
+                else:
+                    self.last_stop_reason = f"Bot Facebook dừng do lỗi: {exc}"
+                self.notify_ui("status", self.last_stop_reason)
+            finally:
+                self.is_running = False
+                set_setting("auto_comment_enabled", "0")
+                self.notify_ui("auto_state_changed", False)
+                if self.browser:
+                    try:
+                        self.browser.close()
+                    except Exception:
+                        pass
+                    self.browser = None
+
+        self.worker_thread = threading.Thread(target=_safe_loop, daemon=True)
         self.worker_thread.start()
+        return True
 
     def stop(self):
         """Dừng tác vụ tự động"""
@@ -344,6 +439,5 @@ class BotWorker:
         set_setting("auto_comment_enabled", "0")
         self.notify_ui("auto_state_changed", False)
         self.notify_ui("status", "Đang gửi lệnh dừng...")
-        if self.browser:
-            self.browser.close()
+        # Playwright sync API must be closed by the worker thread that created it.
 

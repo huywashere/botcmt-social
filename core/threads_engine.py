@@ -2,10 +2,13 @@ import os
 import sys
 import time
 import random
+import re
 import urllib.parse
 from playwright.sync_api import sync_playwright
-from core.db import get_setting, log_threads_comment, is_threads_post_already_commented
+from core.db import get_setting, log_threads_comment, is_threads_post_already_commented, claim_scan_slot
 from core.ai_engine import is_vietnamese_text, is_blocked_post, is_movie_related
+from core.guardrails import valid_post_url, checkpoint_reason, confirm_comment_visible, normalize_image_paths
+from core.comment_image import attach_comment_image
 
 THREADS_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "threads_user_data")
 os.makedirs(THREADS_DATA_DIR, exist_ok=True)
@@ -105,19 +108,7 @@ class ThreadsEngine:
             return self.page
 
         if ThreadsEngine._active_instance and ThreadsEngine._active_instance != self:
-            try:
-                ThreadsEngine._active_instance.close()
-            except Exception:
-                pass
-
-        # Xóa lock file nếu còn sót lại
-        lock_file = os.path.join(THREADS_DATA_DIR, "SingletonLock")
-        if os.path.exists(lock_file):
-            ThreadsEngine.close_conflicting_chrome()
-            try:
-                os.remove(lock_file)
-            except Exception:
-                pass
+            raise RuntimeError("Phiên Threads đang được tác vụ khác sử dụng; hãy đóng phiên đó rồi thử lại")
 
         self.playwright = sync_playwright().start()
 
@@ -156,7 +147,6 @@ class ThreadsEngine:
             except Exception as e:
                 if attempt == 2:
                     raise e
-                ThreadsEngine.close_conflicting_chrome()
                 time.sleep(2.0)
 
         ThreadsEngine._active_instance = self
@@ -197,14 +187,6 @@ class ThreadsEngine:
     def open_for_login(self):
         """Mở cửa sổ Chrome thật để người dùng tự do đăng nhập Threads và ghi nhớ phiên vĩnh viễn"""
         self.close()
-        # Xóa SingletonLock cũ nếu có
-        lock_file = os.path.join(THREADS_DATA_DIR, "SingletonLock")
-        if os.path.exists(lock_file):
-            try:
-                os.remove(lock_file)
-            except Exception:
-                pass
-
         chrome_path = ThreadsEngine.get_system_chrome_path()
         if chrome_path:
             import subprocess
@@ -224,14 +206,12 @@ class ThreadsEngine:
 
     def check_is_logged_in(self):
         """Kiểm tra xem tài khoản Threads đã được đăng nhập chưa"""
-        # Kiểm tra cookie trước tiên (nhanh 5ms không cần đợi mạng)
-        if ThreadsEngine.check_cookie_login():
-            return True
-
         self.start()
         try:
             self.page.goto(f"{BASE_URL}/", wait_until="domcontentloaded", timeout=15000)
             time.sleep(2.5)
+            if checkpoint_reason(self.page):
+                return False
 
             current_url = self.page.url.lower()
             if "login" in current_url:
@@ -276,7 +256,11 @@ class ThreadsEngine:
         Sử dụng cơ chế cào thông minh theo từ khóa phim ảnh.
         Nếu không có bài phim nào -> Tự động cào bài viết thường văn bản.
         """
+        remaining = claim_scan_slot("threads")
+        if remaining:
+            raise RuntimeError(f"Hãy đợi {remaining // 60 + 1} phút trước lượt quét Threads tiếp theo")
         self.start()
+        max_posts = max(1, min(int(max_posts), 6))
 
         if not keywords:
             raw_kw = get_setting("threads_keywords", "phim, review phim, web phim, phim hay, netflix, phim rạp, cày phim, mọt phim, phim bộ")
@@ -285,8 +269,8 @@ class ThreadsEngine:
         if not keywords:
             keywords = ["phim", "review phim", "web phim", "phim hay"]
 
-        # Chọn 1-2 từ khóa ngẫu nhiên trong mỗi đợt quét để đa dạng hóa
-        chosen_keywords = random.sample(keywords, min(len(keywords), 2))
+        # One search page per scan; additional searches increase account load.
+        chosen_keywords = random.sample(keywords, 1)
         scanned_results = []
         seen_urls = set()
 
@@ -299,16 +283,25 @@ class ThreadsEngine:
 
             search_url = f"{BASE_URL}/search?q={urllib.parse.quote(kw)}&serp_type=default"
             try:
-                self.page.goto(search_url, wait_until="domcontentloaded", timeout=18000)
-                time.sleep(random.uniform(2.5, 3.5))
+                response = self.page.goto(search_url, wait_until="domcontentloaded", timeout=18000)
+                if response and response.status in {403, 429}:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: Threads giới hạn truy cập (HTTP {response.status})")
+                if response and response.status >= 500:
+                    raise RuntimeError(f"Threads tạm lỗi HTTP {response.status}; dừng quét")
+                time.sleep(1.5)
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
 
-                # Lướt nhẹ 2 lần để tải thêm bài thảo luận mới
-                for _ in range(2):
-                    self.page.mouse.wheel(0, random.randint(600, 1000))
-                    time.sleep(random.uniform(1.5, 2.0))
+                # At most one additional viewport load.
+                self.page.mouse.wheel(0, 600)
+                time.sleep(1.0)
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
 
                 # Tìm tất cả link bài viết Threads dạng /@username/post/post_id
-                links = self.page.query_selector_all('a[href*="/post/"]')
+                links = self.page.query_selector_all('a[href*="/post/"]')[:30]
                 for link in links:
                     if len(scanned_results) >= max_posts:
                         break
@@ -320,6 +313,8 @@ class ThreadsEngine:
                     # Làm sạch URL bỏ param và media subpath, chuyển thành URL chuẩn threads.com
                     full_url = href if href.startswith("http") else f"{BASE_URL}{href}"
                     clean_url = full_url.split("?")[0].replace("/media", "").replace("threads.net", "threads.com")
+                    if not valid_post_url(clean_url, "threads"):
+                        continue
 
                     if clean_url in seen_urls:
                         continue
@@ -348,9 +343,6 @@ class ThreadsEngine:
                                 snippet = " ".join(content_lines)
                     except Exception:
                         pass
-
-                    if not snippet:
-                        snippet = link.inner_text().strip()
 
                     snippet_clean = snippet.replace("\n", " ").strip()
                     if len(snippet_clean) < 15:
@@ -385,27 +377,35 @@ class ThreadsEngine:
                         "url": clean_url,
                         "content": snippet_clean[:280],
                         "author": author[:50],
+                        "posted_at": link.evaluate("el => el.closest('article, [data-pressable-container]')?.querySelector('time')?.getAttribute('datetime') || ''"),
                         "keyword": kw,
                         "is_general_post": False
                     })
 
             except Exception as e:
                 print(f"Lỗi quét Threads với từ khóa '{kw}':", str(e))
-                continue
+                raise
 
         # NẾU KHÔNG CÓ BÀI THẢO LUẬN PHIM NÀO HOẶC ĐÃ BÌNH LUẬN HẾT:
         # Tự động chuyển sang cào các bài viết thường văn bản trên bảng tin Threads
-        if len(scanned_results) == 0 and get_setting("fallback_to_general_posts", "1") == "1":
+        if len(scanned_results) == 0 and get_setting("fallback_to_general_posts", "0") == "1":
             print("[Threads] Không tìm thấy bài phim mới trong tìm kiếm. Tự động chuyển sang cào bảng tin bài viết thường...")
             try:
-                self.page.goto(f"{BASE_URL}/", wait_until="domcontentloaded", timeout=18000)
-                time.sleep(random.uniform(2.5, 3.5))
+                response = self.page.goto(f"{BASE_URL}/", wait_until="domcontentloaded", timeout=18000)
+                if response and response.status in {403, 429}:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: Threads giới hạn truy cập (HTTP {response.status})")
+                time.sleep(1.5)
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
 
-                for _ in range(3):
-                    self.page.mouse.wheel(0, random.randint(500, 900))
-                    time.sleep(random.uniform(1.2, 2.0))
+                self.page.mouse.wheel(0, 600)
+                time.sleep(1.0)
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    raise RuntimeError(f"CHECKPOINT_DETECTED: {reason}")
 
-                links = self.page.query_selector_all('a[href*="/post/"]')
+                links = self.page.query_selector_all('a[href*="/post/"]')[:30]
                 for link in links:
                     if len(scanned_results) >= max_posts:
                         break
@@ -416,6 +416,8 @@ class ThreadsEngine:
 
                     full_url = href if href.startswith("http") else f"{BASE_URL}{href}"
                     clean_url = full_url.split("?")[0].replace("/media", "").replace("threads.net", "threads.com")
+                    if not valid_post_url(clean_url, "threads"):
+                        continue
 
                     if clean_url in seen_urls or is_threads_post_already_commented(clean_url):
                         continue
@@ -439,9 +441,6 @@ class ThreadsEngine:
                                 snippet = " ".join(content_lines)
                     except Exception:
                         pass
-
-                    if not snippet:
-                        snippet = link.inner_text().strip()
 
                     snippet_clean = snippet.replace("\n", " ").strip()
                     if len(snippet_clean) < 15:
@@ -474,18 +473,84 @@ class ThreadsEngine:
                         "url": clean_url,
                         "content": snippet_clean[:280],
                         "author": author[:50],
+                        "posted_at": link.evaluate("el => el.closest('article, [data-pressable-container]')?.querySelector('time')?.getAttribute('datetime') || ''"),
                         "keyword": "Bài viết thường (Tự động chuyển)",
                         "is_general_post": True
                     })
             except Exception as e:
                 print("[Threads] Lỗi cào bảng tin bài viết thường:", str(e))
+                raise
 
         return scanned_results
 
-    def comment_on_thread(self, post_url, comment_text):
+    def publish_post(self, caption, image_path, dry_run=False):
+        """Publish one new image post and verify it appears on the account profile."""
+        image_paths = normalize_image_paths(image_path)
+        if not caption or not image_paths:
+            return False, "Thiếu caption hoặc ảnh để đăng", ""
+        self.start()
+        submitted = False
+        try:
+            self.page.goto(f"{BASE_URL}/", wait_until="domcontentloaded", timeout=18000)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            self.page.get_by_text("Có gì mới?", exact=True).first.click(timeout=7000)
+            dialog = self.page.locator('[role="dialog"]').first
+            editor = dialog.locator('[contenteditable="true"][role="textbox"]').first
+            editor.wait_for(timeout=7000)
+            lines = [line.strip() for line in dialog.inner_text().splitlines() if line.strip()]
+            heading_index = lines.index("Thread mới") if "Thread mới" in lines else -1
+            account = lines[heading_index + 1] if heading_index >= 0 and len(lines) > heading_index + 1 else ""
+            if not re.fullmatch(r"[\w.]{2,50}", account):
+                return False, "Không xác nhận được tài khoản Threads trong trình soạn", ""
+            editor.fill(caption)
+            before_images = dialog.locator("img").count()
+            dialog.locator('input[type="file"]').first.set_input_files(list(image_paths))
+            self.page.wait_for_function(
+                "([count, needed]) => document.querySelector('[role=dialog]')?.querySelectorAll('img').length >= count + needed",
+                arg=[before_images, len(image_paths)], timeout=15000,
+            )
+            if caption not in editor.inner_text():
+                return False, "Caption chưa được nhập vào trình soạn Threads", ""
+            post_button = dialog.get_by_role("button", name="Đăng", exact=True)
+            if not post_button.is_enabled():
+                return False, "Nút đăng Threads chưa sẵn sàng", ""
+            if dry_run:
+                return True, "Đã kiểm tra khung soạn Threads và ảnh xem trước; chưa đăng", ""
+            # The click can submit even if navigation times out. Never click twice.
+            submitted = True
+            try:
+                post_button.click(timeout=10000)
+            except Exception:
+                pass
+            try:
+                dialog.wait_for(state="hidden", timeout=12000)
+            except Exception:
+                pass
+            self.page.goto(f"{BASE_URL}/@{account}", wait_until="domcontentloaded", timeout=18000)
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}", ""
+            try:
+                self.page.get_by_text(caption, exact=True).first.wait_for(timeout=12000)
+                return True, "Đã xác nhận bài đăng trên trang cá nhân Threads", f"{BASE_URL}/@{account}"
+            except Exception:
+                return False, "Chưa xác nhận được bài đăng; hãy kiểm tra Threads thủ công, không tự gửi lại", ""
+        except Exception as exc:
+            message = str(exc)
+            if checkpoint_reason(self.page):
+                return False, f"CHECKPOINT_DETECTED: {checkpoint_reason(self.page)}", ""
+            if submitted:
+                return False, "Chưa xác nhận được bài đăng; hãy kiểm tra Threads thủ công, không tự gửi lại", ""
+            return False, f"Không hoàn tất đăng Threads: {message}", ""
+
+    def comment_on_thread(self, post_url, comment_text, image_path="", dry_run=False):
         """
         Điều hướng tới bài viết Threads và thực hiện bình luận thông minh.
         """
+        if not valid_post_url(post_url, "threads"):
+            return False, "URL bài viết Threads không hợp lệ"
         # Kiểm tra trước khi mở trình duyệt
         if is_blocked_post(url=post_url):
             print(f"[Threads] Bỏ qua cmt: URL thuộc trang né cmt: {post_url}")
@@ -498,6 +563,9 @@ class ThreadsEngine:
             print(f"[Threads] Đang mở bài viết: {post_url}")
             self.page.goto(post_url, wait_until="domcontentloaded", timeout=18000)
             time.sleep(random.uniform(2.5, 3.5))
+            reason = checkpoint_reason(self.page)
+            if reason:
+                return False, f"CHECKPOINT_DETECTED: {reason}"
 
             # Kiểm tra bài viết bị xóa hoặc 404
             page_text = self.page.inner_text("body")
@@ -511,7 +579,7 @@ class ThreadsEngine:
                 return False, "Trang thuộc danh sách chặn né bình luận (chợ phim, tô phim, sofaflix, mâm phim, vườn phim...)"
 
             # Tự động thả Tim (Like) bài viết Threads trước khi bình luận
-            if get_setting("auto_like_enabled", "1") == "1":
+            if not dry_run and get_setting("auto_like_enabled", "0") == "1":
                 try:
                     like_btn = self.page.query_selector('svg[aria-label="Thích"], svg[aria-label="Like"], div[role="button"][aria-label*="Thích"], div[role="button"][aria-label*="Like"]')
                     if like_btn:
@@ -551,10 +619,19 @@ class ThreadsEngine:
             input_box.click(force=True)
             time.sleep(0.5)
 
-            try:
-                self.page.keyboard.type(comment_text, delay=random.randint(18, 32))
-            except Exception:
-                input_box.fill(comment_text)
+            attachment_error = attach_comment_image(target_container, self.page, image_path, "threads")
+            if attachment_error:
+                return False, attachment_error
+            if not comment_text.strip() and not image_path:
+                return False, "Nội dung bình luận trống"
+            if comment_text.strip():
+                input_box.click(force=True)
+                try:
+                    self.page.keyboard.type(comment_text, delay=random.randint(18, 32))
+                except Exception:
+                    input_box.fill(comment_text)
+                if comment_text.strip() not in input_box.inner_text():
+                    return False, "Chữ chưa nằm trong khung bình luận Threads; chưa gửi"
 
             time.sleep(random.uniform(1.2, 2.0))
 
@@ -565,17 +642,27 @@ class ThreadsEngine:
                 aria_dis = post_btn.get_attribute("aria-disabled")
                 if aria_dis == "true":
                     time.sleep(1.0)
+                if post_btn.get_attribute("aria-disabled") == "true" or post_btn.get_attribute("disabled") is not None:
+                    return False, "Nút gửi bình luận Threads chưa sẵn sàng; chưa gửi"
+                if dry_run:
+                    return True, "Đã kiểm tra ảnh xem trước và nút gửi bình luận Threads; chưa gửi"
                 try:
                     post_btn.click(timeout=5000)
                 except Exception:
-                    post_btn.evaluate('el => el.click()')
+                    # A timed-out click can still have submitted. Verify, never click twice.
+                    if not comment_text.strip():
+                        return False, "Chưa xác nhận được bình luận chỉ có ảnh; kiểm tra bài viết thủ công"
+                    return confirm_comment_visible(self.page, post_url, comment_text, "threads", require_image=bool(image_path))
             else:
+                if dry_run:
+                    return False, "Không tìm thấy nút gửi trong khung bình luận Threads"
                 self.page.keyboard.press("Control+Enter")
 
             time.sleep(random.uniform(3.0, 4.5))
 
-            print(f"[Threads] Đã gửi bình luận thành công cho bài: {post_url}")
-            return True, "Đã gửi bình luận Threads thành công"
+            if not comment_text.strip():
+                return False, "Chưa xác nhận được bình luận chỉ có ảnh; kiểm tra bài viết thủ công"
+            return confirm_comment_visible(self.page, post_url, comment_text, "threads", require_image=bool(image_path))
 
         except Exception as e:
             err_msg = str(e)

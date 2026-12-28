@@ -1,0 +1,140 @@
+import tempfile
+import unittest
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+from PIL import Image
+
+from core import db
+from core.hot_film_publisher import publish_hot_film, resume_hot_film, resolve_hot_film_platform, _save_webp
+
+
+class HotFilmPublisherTests(unittest.TestCase):
+    def test_screenshot_is_saved_as_webp(self):
+        image = Image.effect_noise((1280, 900), 30).convert("RGB")
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        png = buffer.getvalue()
+        with tempfile.TemporaryDirectory() as root:
+            destination = Path(root) / "film-pc.webp"
+            self.assertTrue(_save_webp(png, destination))
+            self.assertEqual(destination.read_bytes()[8:12], b"WEBP")
+            self.assertFalse(_save_webp(b"not a screenshot", destination))
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_path = db.DB_PATH
+        db.DB_PATH = str(Path(self.temp.name) / "test.db")
+        db.init_db()
+
+    def tearDown(self):
+        db.DB_PATH = self.old_path
+        self.temp.cleanup()
+
+    def test_preflight_failure_never_publishes(self):
+        with patch("core.hot_film_publisher._preflight", return_value="X: cần đăng nhập"), patch(
+            "core.hot_film_publisher.select_hot_film", side_effect=AssertionError("must not select a film")
+        ):
+            result = publish_hot_film(["x"])
+        self.assertFalse(result["success"])
+        self.assertEqual(db.recent_hot_posts(), [])
+
+    def test_one_click_records_each_platform_and_does_not_repeat_film(self):
+        film = {"url": "https://flexphim.top/film/hot-film", "title": "Hot Film", "description": "A long movie description", "image_path": "pc.png", "mobile_image_path": "mobile.png", "views": 50}
+
+        class FakeEngine:
+            calls = []
+            def __init__(self, platform):
+                self.platform = platform
+            def publish_post(self, caption, image_path):
+                self.__class__.calls.append(self.platform)
+                assert image_path == ["pc.png", "mobile.png"]
+                return True, "Đã xác nhận bài đăng", f"https://example.test/{self.platform}"
+            def close(self):
+                pass
+
+        with patch("core.hot_film_publisher._preflight", return_value=""), patch(
+            "core.hot_film_publisher.select_hot_film", return_value=film
+        ), patch("core.hot_film_publisher._caption", return_value="Hot Film có tình tiết thú vị. Bạn nghĩ sao?"), patch(
+            "core.hot_film_publisher._engine", side_effect=lambda platform: FakeEngine(platform)
+        ), patch("core.hot_film_publisher.remove_generated_images", return_value=[]) as cleanup:
+            result = publish_hot_film(["threads", "x"])
+            self.assertTrue(result["success"])
+            self.assertEqual(FakeEngine.calls, ["threads", "x"])
+            self.assertEqual({row["status"] for row in db.recent_hot_posts()}, {"Đã đăng"})
+            self.assertEqual({row["mobile_image_path"] for row in db.recent_hot_posts()}, {""})
+            publish_hot_film(["threads", "x"])
+            self.assertEqual(FakeEngine.calls, ["threads", "x"])
+            self.assertEqual(cleanup.call_count, 2)
+
+    def test_checkpoint_stops_remaining_platforms(self):
+        film = {"url": "https://flexphim.top/film/hot-film", "title": "Hot Film", "description": "A long movie description", "image_path": "pc.png", "mobile_image_path": "mobile.png", "views": 50}
+
+        class FakeEngine:
+            calls = []
+            def __init__(self, platform):
+                self.platform = platform
+            def publish_post(self, caption, image_path):
+                self.__class__.calls.append(self.platform)
+                return False, "CHECKPOINT_DETECTED: cần xác minh", ""
+            def close(self):
+                pass
+
+        with patch("core.hot_film_publisher._preflight", return_value=""), patch(
+            "core.hot_film_publisher.select_hot_film", return_value=film
+        ), patch("core.hot_film_publisher._caption", return_value="Hot Film có tình tiết thú vị. Bạn nghĩ sao?"), patch(
+            "core.hot_film_publisher._engine", side_effect=lambda platform: FakeEngine(platform)
+        ), patch("core.hot_film_publisher.remove_generated_images") as cleanup:
+            result = publish_hot_film(["threads", "x"])
+            cleanup.assert_not_called()
+        self.assertFalse(result["success"])
+        self.assertEqual(FakeEngine.calls, ["threads"])
+        self.assertIsNotNone(db.get_checkpoint_hold("threads"))
+        self.assertEqual(len(db.recent_hot_posts()), 2)
+        self.assertEqual({row["status"] for row in db.recent_hot_posts()}, {"Lỗi", "Chưa gửi"})
+
+    def test_review_then_resume_sends_only_missing_platform(self):
+        pc = Path(self.temp.name) / "pc.webp"
+        mobile = Path(self.temp.name) / "mobile.webp"
+        pc.write_bytes(b"photo")
+        mobile.write_bytes(b"photo")
+        film = {"url": "https://flexphim.top/film/resume-film", "title": "Resume Film",
+                "image_path": str(pc), "mobile_image_path": str(mobile)}
+        batch_id = db.reserve_hot_batch(("threads", "x"), film, "Caption for resume film")
+        db.mark_hot_post_sending(batch_id, "threads")
+        db.finish_hot_post("threads", film["url"], "Cần kiểm tra", error="Chưa xác nhận")
+        self.assertFalse(resume_hot_film(batch_id)["success"])
+        self.assertTrue(resolve_hot_film_platform(batch_id, "threads", True)["success"])
+
+        class FakeEngine:
+            calls = 0
+            def publish_post(self, caption, paths):
+                self.__class__.calls += 1
+                return True, "Đã xác nhận", "https://x.com/flex/status/123"
+            def close(self):
+                pass
+
+        with patch("core.hot_film_publisher._preflight", return_value=""), patch(
+            "core.hot_film_publisher._engine", return_value=FakeEngine()
+        ), patch("core.hot_film_publisher.remove_generated_images", return_value=[]):
+            result = resume_hot_film(batch_id)
+        self.assertTrue(result["success"])
+        self.assertEqual(FakeEngine.calls, 1)
+        self.assertEqual({row["status"] for row in db.hot_batch_rows(batch_id)}, {"Đã đăng"})
+
+    def test_publish_engines_reject_invalid_input_before_browser(self):
+        from core.browser_engine import BrowserEngine
+        from core.x_engine import XEngine
+
+        picture = Path(self.temp.name) / "image.png"
+        picture.write_bytes(b"fake image")
+        with patch.object(BrowserEngine, "start", side_effect=AssertionError("browser opened")):
+            result = BrowserEngine().publish_post("Caption", str(picture), "Page", "https://www.facebook.com")
+            self.assertFalse(result[0])
+        with patch.object(XEngine, "start", side_effect=AssertionError("browser opened")):
+            result = XEngine().publish_post("x" * 281, str(picture))
+            self.assertFalse(result[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
