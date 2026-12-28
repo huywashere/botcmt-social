@@ -223,10 +223,9 @@ class AIEngine:
             if resp.status_code == 200:
                 return {"success": True, "message": "Gemini Đã kết nối"}
             else:
-                err_data = resp.json().get("error", {})
-                return {"success": False, "message": err_data.get("message", f"Mã lỗi {resp.status_code}")}
-        except Exception as e:
-            return {"success": False, "message": f"Lỗi kết nối: {str(e)}"}
+                return {"success": False, "message": f"Gemini API trả về HTTP {resp.status_code}"}
+        except Exception:
+            return {"success": False, "message": "Không kết nối được Gemini; kiểm tra API key và mạng"}
 
     @staticmethod
     def parse_spintax(text):

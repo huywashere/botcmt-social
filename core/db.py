@@ -5,6 +5,7 @@ import csv
 import uuid
 import time
 from datetime import datetime
+from core.secret_store import SECRET_KEYS, protect, reveal
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bot_database.db")
 
@@ -17,6 +18,7 @@ def get_db():
 def init_db():
     conn = get_db()
     cursor = conn.cursor()
+    cursor.execute("PRAGMA secure_delete = ON")
 
     # Accounts table
     cursor.execute("""
@@ -122,6 +124,22 @@ def init_db():
     """)
 
     cursor.execute("""
+    CREATE TABLE IF NOT EXISTS comment_approval_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        post_url TEXT NOT NULL,
+        post_snippet TEXT NOT NULL,
+        comment_content TEXT NOT NULL,
+        page_name TEXT NOT NULL DEFAULT '',
+        image_sha256 TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'Chờ duyệt',
+        error_message TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(platform, post_url)
+    )
+    """)
+
+    cursor.execute("""
     CREATE TABLE IF NOT EXISTS threads_published_posts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         film_url TEXT NOT NULL UNIQUE,
@@ -172,7 +190,8 @@ def init_db():
         "keywords": "phim, phim 18+, review phim, web phim, netflix, phim rạp, cày phim, mọt phim, phim bộ, phim người lớn, cảnh nóng, spoil phim, chiếu rạp, kdrama, anime, tập mới, diễn viên",
         "spintax_samples": "{phim cuốn xỉu|mê bộ này ghê|cảnh này bao dính}, {ghé|qua} web tui flexphim xem phim {với tui nè|nha bạn ơi}!\n{tối rảnh|hôm nào rảnh} {ghé|qua|vô} web tui flexphim xem phim {xả stress|thư giãn} nha bạn ơi!\nbộ này {bên|trên} web tui flexphim có bản {nét căng|full hd} luôn á, {qua|ghé} cày thử nè!\ncoi trên web tui flexphim {mượt đét|bao mượt} luôn á bạn ơi, {ghé|qua} xem thử nè!\n{cuốn thực sự|đỉnh chóp luôn}, tối {qua|ghé} web tui flexphim cày trọn bộ {với tui nè|nha}!\nlên web tui flexphim xem phim {mượt mà không lo lag|bao phê} nè bạn ơi!",
         "auto_comment_enabled": "0",
-        "daily_limit": "25",         # Giới hạn an toàn chống ban tuyệt đối: tối đa 25 cmt/ngày
+        "daily_limit": "5",
+        "review_required": "1",
         "active_start": "08:00",     # Chỉ chạy từ 8h sáng
         "active_end": "23:00",       # Dừng lúc 23h đêm (tránh FB quét bot đêm)
         "session_duration_minutes": "0",  # Hẹn giờ tắt: 0 = chạy theo khung giờ, 60 = chạy 1 tiếng tự tắt
@@ -198,7 +217,7 @@ def init_db():
         "threads_scan_interval": "10",
         "threads_min_delay": "110",
         "threads_max_delay": "130",
-        "threads_daily_limit": "50",
+        "threads_daily_limit": "5",
         "threads_auto_comment_enabled": "0",
         "threads_delay_preset": "2",     # Preset giãn cách cmt Threads (1, 2, 3, 5 phút)
         # Tự động chuyển bài viết thường văn bản khi không có bài phim:
@@ -212,14 +231,14 @@ def init_db():
         "x_scan_interval": "2",
         "x_min_delay": "110",
         "x_max_delay": "130",
-        "x_daily_limit": "100",
+        "x_daily_limit": "5",
         "x_auto_comment_enabled": "0",
         "x_delay_preset": "2",           # Preset giãn cách cmt X (1, 2, 3, 5 phút)
         "x_telegram_alerts_enabled": "1",
         # Vũ khí Chống Ban & Chống Checkpoint chuyên sâu cho 𝕏 (Twitter):
         "x_warmup_enabled": "1",               # Làm ấm session 30s trước khi cào
         "x_checkpoint_protection": "1",        # Tự ngắt khẩn cấp cứu tài khoản khi có checkpoint
-        "x_hourly_limit": "15",                # Tối đa 15 cmt/giờ chống burst ban
+        "x_hourly_limit": "3",
         "x_human_dwell_enabled": "1",          # Dừng đọc bài 3-6s như người thật trước khi cmt
         "x_anti_duplicate_enabled": "1"        # Chống trùng lặp nội dung tuyệt đối trên X
     }
@@ -250,6 +269,40 @@ def init_db():
             cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, new_value))
         cursor.execute("INSERT INTO settings (key, value) VALUES ('scan_safety_v1', '1')")
 
+    if not cursor.execute("SELECT 1 FROM settings WHERE key = 'review_defaults_v1'").fetchone():
+        for key, old_default, new_default in (
+            ("daily_limit", "25", "5"),
+            ("threads_daily_limit", "50", "5"),
+            ("x_daily_limit", "100", "5"),
+            ("x_hourly_limit", "15", "3"),
+        ):
+            row = cursor.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            if row and row["value"] == old_default:
+                cursor.execute("UPDATE settings SET value = ? WHERE key = ?", (new_default, key))
+        cursor.execute("INSERT INTO settings (key, value) VALUES ('review_defaults_v1', '1')")
+
+    if not cursor.execute("SELECT 1 FROM settings WHERE key = 'review_limits_v2'").fetchone():
+        for key, maximum in (("daily_limit", 5), ("threads_daily_limit", 5),
+                             ("x_daily_limit", 5), ("x_hourly_limit", 3)):
+            row = cursor.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            try:
+                old_limit = int(row["value"]) if row else maximum
+            except (TypeError, ValueError):
+                old_limit = maximum
+            if old_limit > maximum or old_limit < 1:
+                cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                               (f"review_previous_{key}", row["value"] if row else ""))
+                cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                               (key, str(maximum)))
+        cursor.execute("INSERT INTO settings (key, value) VALUES ('review_limits_v2', '1')")
+
+    secret_migrated = False
+    for key in SECRET_KEYS:
+        row = cursor.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        if row and row["value"] and not row["value"].startswith("dpapi:v1:"):
+            cursor.execute("UPDATE settings SET value = ? WHERE key = ?", (protect(row["value"]), key))
+            secret_migrated = True
+
     # Đảm bảo có ít nhất Fanpage Flex Phim mặc định
     cursor.execute("SELECT COUNT(*) as cnt FROM fanpages")
     if cursor.fetchone()["cnt"] == 0:
@@ -257,6 +310,8 @@ def init_db():
         cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('selected_fanpage', 'Flex Phim')")
 
     conn.commit()
+    if secret_migrated:
+        conn.execute("VACUUM")
     conn.close()
 
 def get_setting(key, default=""):
@@ -265,9 +320,12 @@ def get_setting(key, default=""):
     cursor.execute("SELECT value FROM settings WHERE key = ?", (key,))
     row = cursor.fetchone()
     conn.close()
-    return row["value"] if row else default
+    value = row["value"] if row else default
+    return reveal(value) if key in SECRET_KEYS else value
 
 def set_setting(key, value):
+    if key in SECRET_KEYS:
+        value = protect(value)
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
@@ -302,7 +360,10 @@ def get_all_settings():
     cursor.execute("SELECT key, value FROM settings")
     rows = cursor.fetchall()
     conn.close()
-    return {row["key"]: row["value"] for row in rows}
+    settings = {row["key"]: row["value"] for row in rows if row["key"] not in SECRET_KEYS}
+    settings["secret_configured"] = {key: bool(next((row["value"] for row in rows if row["key"] == key), ""))
+                                     for key in SECRET_KEYS}
+    return settings
 
 
 def set_checkpoint_hold(platform, reason):
@@ -638,6 +699,9 @@ def is_post_already_commented(post_url):
     cursor = conn.cursor()
     cursor.execute("SELECT id FROM comment_logs WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra')", (post_url,))
     row = cursor.fetchone()
+    if not row:
+        row = cursor.execute("SELECT id FROM comment_approval_queue WHERE platform = 'facebook' AND post_url = ? "
+                             "AND status IN ('Chờ duyệt', 'Cần kiểm tra', 'Đã gửi')", (post_url,)).fetchone()
     conn.close()
     return row is not None
 
@@ -665,6 +729,9 @@ def is_threads_post_already_commented(post_url):
     cursor = conn.cursor()
     cursor.execute("SELECT id FROM threads_comment_logs WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra')", (post_url,))
     row = cursor.fetchone()
+    if not row:
+        row = cursor.execute("SELECT id FROM comment_approval_queue WHERE platform = 'threads' AND post_url = ? "
+                             "AND status IN ('Chờ duyệt', 'Cần kiểm tra', 'Đã gửi')", (post_url,)).fetchone()
     conn.close()
     return row is not None
 
@@ -709,6 +776,9 @@ def is_x_post_already_commented(post_url):
     cursor = conn.cursor()
     cursor.execute("SELECT id FROM x_comment_logs WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra')", (post_url,))
     row = cursor.fetchone()
+    if not row:
+        row = cursor.execute("SELECT id FROM comment_approval_queue WHERE platform = 'x' AND post_url = ? "
+                             "AND status IN ('Chờ duyệt', 'Cần kiểm tra', 'Đã gửi')", (post_url,)).fetchone()
     conn.close()
     return row is not None
 

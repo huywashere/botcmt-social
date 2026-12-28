@@ -10,6 +10,7 @@ from core.db import (
 )
 from core.guardrails import post_quality_error, comment_quality_error, is_checkpoint_message
 from core.comment_image import selected_comment_image
+from core.approval_queue import queue_comment
 from core.ai_engine import AIEngine, is_movie_related
 from core.x_engine import XEngine
 from core.telegram_notifier import TelegramNotifier
@@ -22,6 +23,8 @@ class XWorker:
         self.engine = None
         self.last_scanned_posts = []
         self.last_stop_reason = ""
+        self.scan_running = False
+        self._scan_lock = threading.Lock()
 
     def notify_ui(self, event_type, data):
         """Gửi thông báo cập nhật về giao diện"""
@@ -57,14 +60,17 @@ class XWorker:
         """Chức năng 'Quét thử 𝕏 - chưa gửi' để xem trước danh sách tweet cào được và cmt dự kiến"""
         if get_checkpoint_hold("x"):
             self.notify_ui("x_status", "𝕏 đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập.")
-            return
-        if self.is_running:
-            self.notify_ui("x_status", "Hãy dừng bot trước khi quét thử cùng phiên 𝕏.")
-            return
+            return False
+        with self._scan_lock:
+            if self.is_running or self.scan_running:
+                self.notify_ui("x_status", "𝕏 đang quét hoặc tự chạy; hãy đợi lượt hiện tại hoàn tất.")
+                return False
+            self.scan_running = True
         def _job():
             self.notify_ui("x_status", "Đang quét thảo luận phim trên 𝕏 (Twitter)...")
-            engine = XEngine(headless=True)
+            engine = None
             try:
+                engine = XEngine(headless=True)
                 posts = engine.scan_movie_tweets(max_posts=5)
                 self.last_scanned_posts = []
                 for p in posts:
@@ -94,22 +100,29 @@ class XWorker:
                     set_checkpoint_hold("x", str(e))
                 self.notify_ui("x_status", f"Lỗi quét 𝕏: {str(e)}")
             finally:
-                engine.close()
+                try:
+                    if engine:
+                        engine.close()
+                finally:
+                    with self._scan_lock:
+                        self.scan_running = False
 
         threading.Thread(target=_job, daemon=True).start()
+        return True
 
     def start_auto(self):
         """Bắt đầu chu trình tự động cào tweet và bình luận thông minh trên 𝕏 (Twitter)"""
-        if self.is_running:
-            return
         if get_checkpoint_hold("x"):
             self.notify_ui("x_status", "𝕏 đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập.")
-            return
+            return False
         if not get_setting("gemini_api_key", "").strip():
             self.notify_ui("x_status", "Cần cấu hình Gemini API key trước khi bật tự động.")
-            return
+            return False
 
-        self.is_running = True
+        with self._scan_lock:
+            if self.is_running or self.scan_running:
+                return False
+            self.is_running = True
         self.last_stop_reason = ""
         set_setting("x_auto_comment_enabled", "1")
         self.notify_ui("x_auto_state_changed", True)
@@ -167,7 +180,7 @@ class XWorker:
                     if hourly_limit > 0:
                         past_hour = self.count_past_hour_comments()
                         if past_hour >= hourly_limit:
-                            msg = f"🛡️ Đã gửi {past_hour}/{hourly_limit} cmt trong 60 phút qua (Trần an toàn Anti-Ban 𝕏). Tạm nghỉ 10 phút để tránh bị Twitter gắn cờ..."
+                            msg = f"Đã gửi {past_hour}/{hourly_limit} bình luận X trong 60 phút. Tạm nghỉ 10 phút."
                             self.notify_ui("x_status", msg)
                             for remaining in range(600, 0, -1):
                                 if not self.is_running:
@@ -254,6 +267,17 @@ class XWorker:
                         if reason:
                             self.notify_ui("x_status", f"Bỏ qua bình luận: {reason}")
                             log_skipped_post("x_comment_logs", post_url, post_content[:100], comment_text, reason)
+                            continue
+
+                        if get_setting("review_required", "1") == "1":
+                            try:
+                                queued = queue_comment("x", post_url, post_content[:400], comment_text,
+                                                       selected_comment_image())
+                            except (ValueError, OSError) as exc:
+                                self.notify_ui("x_status", f"Không thể đưa vào hàng chờ: {exc}")
+                                continue
+                            self.notify_ui("x_status", "Đã đưa bình luận vào hàng chờ duyệt." if queued
+                                           else "Bài đã có trong hàng chờ hoặc hàng chờ đã đầy.")
                             continue
 
                         # Thực hiện bình luận trên X
@@ -370,6 +394,7 @@ class XWorker:
 
         self.worker_thread = threading.Thread(target=_loop, daemon=True)
         self.worker_thread.start()
+        return True
 
     def stop(self):
         """Dừng tiến trình 𝕏"""

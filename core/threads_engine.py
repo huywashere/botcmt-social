@@ -14,6 +14,18 @@ THREADS_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 os.makedirs(THREADS_DATA_DIR, exist_ok=True)
 BASE_URL = "https://www.threads.com"
 
+
+def _log(*parts):
+    """Keep diagnostics from interrupting a scan on legacy Windows consoles."""
+    if sys.stdout is None:
+        return
+    message = " ".join(str(part) for part in parts) + "\n"
+    try:
+        sys.stdout.write(message)
+    except UnicodeEncodeError:
+        encoding = sys.stdout.encoding or "utf-8"
+        sys.stdout.write(message.encode(encoding, errors="replace").decode(encoding))
+
 class ThreadsEngine:
     _active_instance = None
 
@@ -247,7 +259,7 @@ class ThreadsEngine:
 
             return False
         except Exception as e:
-            print("Lỗi kiểm tra trạng thái login Threads:", str(e))
+            _log("Lỗi kiểm tra trạng thái login Threads:", str(e))
             return False
 
     def scan_movie_threads(self, keywords=None, max_posts=10):
@@ -357,7 +369,7 @@ class ThreadsEngine:
 
                     # Né các trang/kênh bị chặn (như chợ phim, tô phim, sofaflix...)
                     if is_blocked_post(author=author, url=clean_url, content=snippet_clean):
-                        print(f"[Threads] Bỏ qua bài từ trang né cmt: {author} ({clean_url})")
+                        _log(f"[Threads] Bỏ qua bài từ trang né cmt: {author} ({clean_url})")
                         continue
 
                     # Lọc nghiêm ngặt: Chỉ lấy bài viết tiếng Việt của người Việt Nam
@@ -383,13 +395,13 @@ class ThreadsEngine:
                     })
 
             except Exception as e:
-                print(f"Lỗi quét Threads với từ khóa '{kw}':", str(e))
+                _log(f"Lỗi quét Threads với từ khóa '{kw}':", str(e))
                 raise
 
         # NẾU KHÔNG CÓ BÀI THẢO LUẬN PHIM NÀO HOẶC ĐÃ BÌNH LUẬN HẾT:
         # Tự động chuyển sang cào các bài viết thường văn bản trên bảng tin Threads
         if len(scanned_results) == 0 and get_setting("fallback_to_general_posts", "0") == "1":
-            print("[Threads] Không tìm thấy bài phim mới trong tìm kiếm. Tự động chuyển sang cào bảng tin bài viết thường...")
+            _log("[Threads] Không tìm thấy bài phim mới trong tìm kiếm. Tự động chuyển sang cào bảng tin bài viết thường...")
             try:
                 response = self.page.goto(f"{BASE_URL}/", wait_until="domcontentloaded", timeout=18000)
                 if response and response.status in {403, 429}:
@@ -455,7 +467,7 @@ class ThreadsEngine:
 
                     # Né các trang/kênh bị chặn (như chợ phim, tô phim, sofaflix...)
                     if is_blocked_post(author=author, url=clean_url, content=snippet_clean):
-                        print(f"[Threads] Bỏ qua bài từ trang né cmt: {author} ({clean_url})")
+                        _log(f"[Threads] Bỏ qua bài từ trang né cmt: {author} ({clean_url})")
                         continue
 
                     # Lọc nghiêm ngặt: Chỉ lấy bài viết tiếng Việt của người Việt Nam
@@ -478,7 +490,7 @@ class ThreadsEngine:
                         "is_general_post": True
                     })
             except Exception as e:
-                print("[Threads] Lỗi cào bảng tin bài viết thường:", str(e))
+                _log("[Threads] Lỗi cào bảng tin bài viết thường:", str(e))
                 raise
 
         return scanned_results
@@ -553,14 +565,14 @@ class ThreadsEngine:
             return False, "URL bài viết Threads không hợp lệ"
         # Kiểm tra trước khi mở trình duyệt
         if is_blocked_post(url=post_url):
-            print(f"[Threads] Bỏ qua cmt: URL thuộc trang né cmt: {post_url}")
+            _log(f"[Threads] Bỏ qua cmt: URL thuộc trang né cmt: {post_url}")
             return False, "Trang thuộc danh sách chặn né bình luận (chợ phim, tô phim, sofaflix, mâm phim, vườn phim...)"
 
         self.start()
         try:
             # Đảm bảo dùng domain chuẩn threads.com
             post_url = post_url.replace("threads.net", "threads.com")
-            print(f"[Threads] Đang mở bài viết: {post_url}")
+            _log(f"[Threads] Đang mở bài viết: {post_url}")
             self.page.goto(post_url, wait_until="domcontentloaded", timeout=18000)
             time.sleep(random.uniform(2.5, 3.5))
             reason = checkpoint_reason(self.page)
@@ -575,7 +587,7 @@ class ThreadsEngine:
             # Kiểm tra an toàn sau khi tải trang thực tế
             current_url = self.page.url
             if is_blocked_post(url=current_url, content=page_text[:600]):
-                print(f"[Threads] Phát hiện trang thuộc danh sách né cmt: {current_url}")
+                _log(f"[Threads] Phát hiện trang thuộc danh sách né cmt: {current_url}")
                 return False, "Trang thuộc danh sách chặn né bình luận (chợ phim, tô phim, sofaflix, mâm phim, vườn phim...)"
 
             # Tự động thả Tim (Like) bài viết Threads trước khi bình luận
@@ -666,5 +678,5 @@ class ThreadsEngine:
 
         except Exception as e:
             err_msg = str(e)
-            print(f"[Threads] Lỗi gửi bình luận: {err_msg}")
+            _log(f"[Threads] Lỗi gửi bình luận: {err_msg}")
             return False, err_msg

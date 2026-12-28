@@ -79,8 +79,8 @@ class BrowserEngine:
                 ip = resp.json().get("ip", "")
                 return {"success": True, "ip": ip, "message": f"Proxy hoạt động! IP mới: {ip}"}
             return {"success": False, "message": f"Proxy phản hồi mã {resp.status_code}"}
-        except Exception as e:
-            return {"success": False, "message": f"Lỗi kết nối Proxy: {str(e)}"}
+        except Exception:
+            return {"success": False, "message": "Không kết nối được qua Proxy; kiểm tra địa chỉ và thông tin đăng nhập"}
 
     @staticmethod
     def clean_facebook_url(url):

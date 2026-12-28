@@ -98,6 +98,9 @@ c:\bot-cmt fb\
 
 ### Trước khi bật tự động
 
+- Mặc định bot chỉ **quét và tạo đề xuất**. Mở tab **Duyệt bình luận**, dừng lượt quét của nền tảng rồi mở bài gốc trước khi bấm **Duyệt & gửi** cho từng đề xuất. Hàng chờ lưu trong database, tối đa 10 đề xuất đang chờ mỗi nền tảng. Nếu kết quả gửi chưa rõ, chọn **Đã thấy** hoặc **Chưa thấy** sau khi kiểm tra bài gốc; bot không tự thử gửi lại.
+- Giới hạn mặc định là 5 bình luận/ngày cho mỗi nền tảng và 3 bình luận X/giờ. Khi nâng cấp, giá trị cũ cao hơn mức này được lưu dưới tên `review_previous_*`, rồi giảm về mức mặc định. Có thể chỉnh giới hạn trong giao diện; không có mức nào bảo đảm tránh checkpoint.
+- Khóa Gemini, Telegram và proxy được mã hóa bằng Windows DPAPI theo tài khoản Windows hiện tại. Giao diện chỉ báo đã lưu hay chưa; để trống khi lưu sẽ giữ giá trị cũ, nút **Xóa** sẽ xóa giá trị đã lưu. Khi chuyển sang tài khoản Windows hoặc máy khác, cần nhập lại các giá trị này. Các bản sao database `.db.dpapi` cũng chỉ giải mã được bằng tài khoản Windows đã tạo chúng.
 - Kiểm tra các dòng quét thử: URL, nội dung bài và bình luận dự kiến phải khớp.
 - AI chỉ trả bình luận khi trích được một chi tiết nguyên văn từ phần chữ bài viết và nhắc tới chi tiết đó. Bài thiếu ngữ cảnh hoặc câu trả lời không đạt kiểm tra sẽ bị bỏ qua; vẫn nên đọc lại bản quét thử.
 - Nếu trạng thái là **Cần kiểm tra**, mở bài gốc rồi chọn **Đã thấy** hoặc **Chưa thấy** trong bảng chi tiết. Bot sẽ không tự gửi lại khi chưa có kết quả kiểm tra.

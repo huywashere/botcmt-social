@@ -32,9 +32,9 @@ class TelegramNotifier:
             if resp.status_code == 200:
                 return True, "Gửi thông báo thành công"
             else:
-                return False, f"Telegram API Error: {resp.text}"
-        except Exception as e:
-            return False, f"Lỗi kết nối Telegram: {str(e)}"
+                return False, f"Telegram API trả về HTTP {resp.status_code}"
+        except Exception:
+            return False, "Không kết nối được Telegram; kiểm tra token, Chat ID và mạng"
 
     @staticmethod
     def test_connection(bot_token=None, chat_id=None):

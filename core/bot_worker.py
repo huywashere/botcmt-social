@@ -11,6 +11,7 @@ from core.db import (
 )
 from core.guardrails import post_quality_error, comment_quality_error, is_checkpoint_message, conservative_scan_minutes
 from core.comment_image import selected_comment_image
+from core.approval_queue import queue_comment
 from core.ai_engine import AIEngine, is_movie_related
 from core.browser_engine import BrowserEngine
 from core.telegram_notifier import TelegramNotifier
@@ -58,8 +59,9 @@ class BotWorker:
             self.scan_running = True
         def _job():
             self.notify_ui("status", "Đang quét bài viết ngầm...")
-            browser = BrowserEngine(headless=True)
+            browser = None
             try:
+                browser = BrowserEngine(headless=True)
                 posts = browser.scan_newsfeed_posts(max_posts=5)
                 self.last_scanned_posts = []
                 for p in posts:
@@ -84,7 +86,8 @@ class BotWorker:
                 self.notify_ui("status", f"Lỗi quét thử: {str(e)}")
             finally:
                 try:
-                    browser.close()
+                    if browser:
+                        browser.close()
                 finally:
                     with self._scan_lock:
                         self.scan_running = False
@@ -168,7 +171,7 @@ class BotWorker:
                 daily_limit = int(get_setting("daily_limit", "25"))
                 today_count = self.count_today_comments()
                 if today_count >= daily_limit:
-                    msg = f"Đã đạt giới hạn an toàn {today_count}/{daily_limit} cmt hôm nay. Tự ngắt để bảo vệ Fanpage tuyệt đối!"
+                    msg = f"Đã đạt giới hạn {today_count}/{daily_limit} bình luận hôm nay. Bot đã dừng."
                     self.notify_ui("status", msg)
                     if get_setting("telegram_alerts_enabled", "0") == "1":
                         TelegramNotifier.send_message(f"🏆 <b>[FB Bot Hoàn Thành]</b> {msg}")
@@ -292,6 +295,17 @@ class BotWorker:
                         log_skipped_post("comment_logs", post_url, post_content[:100], comment_text, reason, current_fanpage_name)
                         continue
 
+                    if get_setting("review_required", "1") == "1":
+                        try:
+                            queued = queue_comment("facebook", post_url, post_content[:400], comment_text,
+                                                   selected_comment_image(), current_fanpage_name)
+                        except (ValueError, OSError) as exc:
+                            self.notify_ui("status", f"Không thể đưa vào hàng chờ: {exc}")
+                            continue
+                        self.notify_ui("status", "Đã đưa bình luận vào hàng chờ duyệt." if queued
+                                       else "Bài đã có trong hàng chờ hoặc hàng chờ đã đầy.")
+                        continue
+
                     # Gửi thông tin về UI
                     self.notify_ui("current_processing", {
                         "url": post_url,
@@ -339,7 +353,7 @@ class BotWorker:
                     if not success:
                         consecutive_errors += 1
                         if consecutive_errors >= 2:
-                            warn_msg = "⚠️ CẢNH BÁO AN TOÀN: Gặp 2 lỗi liên tiếp từ Facebook. Hệ thống tự động DỪNG KHẨN CẤP để bảo vệ Fanpage chống checkpoint!"
+                            warn_msg = "Facebook báo lỗi 2 lần liên tiếp. Bot đã dừng để kiểm tra tài khoản."
                             self.notify_ui("status", warn_msg)
                             if get_setting("telegram_alerts_enabled", "0") == "1":
                                 TelegramNotifier.send_message(f"🚨 <b>[CẢNH BÁO DỪNG BOT]</b>\n{warn_msg}")

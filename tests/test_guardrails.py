@@ -266,7 +266,7 @@ class PreviewTests(unittest.TestCase):
                 finished.set()
 
         worker = BotWorker()
-        with patch("core.bot_worker.BrowserEngine", FakeBrowser), patch(
+        with patch("core.bot_worker.get_checkpoint_hold", return_value=None), patch("core.bot_worker.BrowserEngine", FakeBrowser), patch(
             "core.bot_worker.AIEngine.generate_comment", return_value="Nhân vật chính trong bài này làm tui tò mò ghê!"
         ):
             worker.scan_only()

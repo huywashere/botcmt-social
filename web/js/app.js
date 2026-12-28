@@ -6,6 +6,8 @@ let selectedThreadsPost = null;
 let currentThreadsLogs = [];
 let selectedXPost = null;
 let currentXLogs = [];
+let approvalQueueItems = [];
+let reviewRequired = true;
 
 // Clock update
 setInterval(() => {
@@ -30,6 +32,74 @@ function switchTab(tabId) {
     activeBtn.classList.add('active-nav', 'text-white', 'bg-dark-hover', 'border-l-4', 'border-brand-500');
     activeBtn.classList.remove('text-slate-400');
   }
+  if (tabId === 'queue') loadApprovalQueue();
+}
+
+async function saveReviewRequired(enabled) {
+  await window.pywebview.api.set_setting('review_required', enabled ? '1' : '0');
+  reviewRequired = enabled;
+  showToast(enabled ? 'Bot sẽ chờ bạn duyệt từng bình luận' : 'Đã cho phép gửi tự động');
+}
+
+async function saveThreadsDailyLimit(value) {
+  const limit = Math.max(1, Math.min(250, Number.parseInt(value, 10) || 5));
+  document.getElementById('inputThreadsDailyLimit').value = String(limit);
+  await window.pywebview.api.set_setting('threads_daily_limit', String(limit));
+  showToast(`Giới hạn Threads: ${limit}/ngày`);
+}
+
+async function loadApprovalQueue() {
+  if (!window.pywebview?.api) return;
+  try {
+    approvalQueueItems = await window.pywebview.api.get_approval_queue() || [];
+    const list = document.getElementById('approvalQueueList');
+    if (!list) return;
+    if (!approvalQueueItems.length) {
+      list.innerHTML = '<div class="rounded-xl border border-dark-border bg-dark-card p-5 text-sm text-slate-400">Chưa có đề xuất chờ duyệt.</div>';
+      return;
+    }
+    list.innerHTML = approvalQueueItems.map(item => {
+      const id = Number(item.id);
+      const review = item.status === 'Cần kiểm tra';
+      return `<div class="rounded-xl border border-dark-border bg-dark-card p-4 space-y-2">
+        <div class="flex items-center justify-between gap-3 text-xs text-slate-400"><span>${escapeHtml(item.platform.toUpperCase())} · ${escapeHtml(item.status)}${item.page_name ? ' · ' + escapeHtml(item.page_name) : ''}</span><span>${escapeHtml(item.created_at)}</span></div>
+        <p class="text-xs text-slate-400">Bài gốc: ${escapeHtml(item.post_snippet)}</p>
+        <p class="text-sm text-slate-100">Bình luận: ${escapeHtml(item.comment_content)}${item.image_sha256 ? ' · Có ảnh đính kèm' : ''}</p>
+        ${item.error_message ? `<p class="text-xs text-amber-300">${escapeHtml(item.error_message)}</p>` : ''}
+        <div class="flex flex-wrap gap-2">
+          <button onclick="openQueuePost(${id})" class="rounded bg-[#252532] px-3 py-1.5 text-xs text-slate-200">Mở bài gốc</button>
+          ${review ? `<button onclick="resolveQueuedComment(${id},true)" class="rounded bg-[#3c604f] px-3 py-1.5 text-xs text-white">Đã thấy</button><button onclick="resolveQueuedComment(${id},false)" class="rounded bg-[#4c3339] px-3 py-1.5 text-xs text-white">Chưa thấy</button>` :
+            `<button onclick="approveQueuedComment(${id})" class="rounded bg-brand-600 px-3 py-1.5 text-xs text-white">Duyệt & gửi</button><button onclick="rejectQueuedComment(${id})" class="rounded bg-[#4c3339] px-3 py-1.5 text-xs text-white">Bỏ qua</button>`}
+        </div>
+      </div>`;
+    }).join('');
+  } catch (error) {
+    showToast('Không tải được hàng chờ duyệt', true);
+  }
+}
+
+async function openQueuePost(id) {
+  const item = approvalQueueItems.find(row => Number(row.id) === Number(id));
+  if (item) await window.pywebview.api.open_url_external(item.post_url);
+}
+
+async function approveQueuedComment(id) {
+  showToast('Đang gửi bình luận đã duyệt...');
+  const result = await window.pywebview.api.approve_queued_comment(id);
+  showToast(result.message, !result.success);
+  await loadApprovalQueue();
+}
+
+async function rejectQueuedComment(id) {
+  const result = await window.pywebview.api.reject_queued_comment(id);
+  showToast(result.message, !result.success);
+  await loadApprovalQueue();
+}
+
+async function resolveQueuedComment(id, wasSent) {
+  const result = await window.pywebview.api.resolve_queued_comment(id, wasSent);
+  showToast(result.message, !result.success);
+  await loadApprovalQueue();
 }
 
 // Toast notification
@@ -52,10 +122,20 @@ async function loadConfig() {
       if (document.getElementById('inputBrand')) document.getElementById('inputBrand').value = settings.brand_mention || '';
       if (document.getElementById('inputKeywords')) document.getElementById('inputKeywords').value = settings.keywords || '';
       if (document.getElementById('inputSpintax')) document.getElementById('inputSpintax').value = settings.spintax_samples || '';
-      if (document.getElementById('inputGeminiKey')) document.getElementById('inputGeminiKey').value = settings.gemini_api_key || '';
+      const secretConfigured = settings.secret_configured || {};
+      for (const [key, id] of Object.entries({gemini_api_key: 'inputGeminiKey', telegram_bot_token: 'inputTelegramToken', telegram_chat_id: 'inputTelegramChatId', proxy_string: 'inputProxy'})) {
+        const field = document.getElementById(id);
+        if (field) {
+          field.value = '';
+          field.placeholder = secretConfigured[key] ? 'Đã lưu an toàn; nhập giá trị mới để thay thế' : 'Chưa thiết lập';
+        }
+      }
       if (document.getElementById('inputMinDelay')) document.getElementById('inputMinDelay').value = settings.min_delay || '120';
       if (document.getElementById('inputMaxDelay')) document.getElementById('inputMaxDelay').value = settings.max_delay || '300';
-      if (document.getElementById('inputDailyLimit')) document.getElementById('inputDailyLimit').value = settings.daily_limit || '25';
+      if (document.getElementById('inputDailyLimit')) document.getElementById('inputDailyLimit').value = settings.daily_limit || '5';
+      if (document.getElementById('inputThreadsDailyLimit')) document.getElementById('inputThreadsDailyLimit').value = settings.threads_daily_limit || '5';
+      reviewRequired = settings.review_required !== '0';
+      if (document.getElementById('inputReviewRequired')) document.getElementById('inputReviewRequired').checked = reviewRequired;
       if (document.getElementById('inputSessionDuration')) document.getElementById('inputSessionDuration').value = settings.session_duration_minutes || '0';
       if (document.getElementById('inputActiveStart')) document.getElementById('inputActiveStart').value = settings.active_start || '08:00';
       if (document.getElementById('inputActiveEnd')) document.getElementById('inputActiveEnd').value = settings.active_end || '23:00';
@@ -70,14 +150,11 @@ async function loadConfig() {
       if (document.getElementById('inputFanpageRotation')) document.getElementById('inputFanpageRotation').value = settings.fanpage_rotation_list || 'Flex Phim';
       if (document.getElementById('selectRotateThreshold')) document.getElementById('selectRotateThreshold').value = settings.rotate_every_n_comments || '0';
       if (document.getElementById('selectInterval')) document.getElementById('selectInterval').value = settings.scan_interval || '10';
-      if (document.getElementById('inputTelegramToken')) document.getElementById('inputTelegramToken').value = settings.telegram_bot_token || '';
-      if (document.getElementById('inputTelegramChatId')) document.getElementById('inputTelegramChatId').value = settings.telegram_chat_id || '';
       if (document.getElementById('inputTelegramAlerts')) document.getElementById('inputTelegramAlerts').checked = (settings.telegram_alerts_enabled === '1');
       if (document.getElementById('inputThreadsTelegramAlerts')) document.getElementById('inputThreadsTelegramAlerts').checked = (settings.threads_telegram_alerts_enabled !== '0');
       updateThreadsTelegramUI(settings.threads_telegram_alerts_enabled !== '0');
 
       // Cấu hình Proxy và 4 vũ khí tối ưu
-      if (document.getElementById('inputProxy')) document.getElementById('inputProxy').value = settings.proxy_string || '';
       if (document.getElementById('inputLinkCloak')) document.getElementById('inputLinkCloak').checked = (settings.link_cloaking_enabled === '1');
       if (document.getElementById('inputGeminiVision')) document.getElementById('inputGeminiVision').checked = (settings.gemini_vision_enabled !== '0');
       if (document.getElementById('inputWarmup')) document.getElementById('inputWarmup').checked = (settings.warmup_enabled === '1');
@@ -92,7 +169,7 @@ async function loadConfig() {
       if (document.getElementById('selectXTargetMode')) document.getElementById('selectXTargetMode').value = settings.x_target_mode || 'viral';
       if (document.getElementById('selectXSearchType')) document.getElementById('selectXSearchType').value = settings.x_search_type || 'top';
       if (document.getElementById('selectXInterval')) document.getElementById('selectXInterval').value = settings.x_scan_interval || '2';
-      if (document.getElementById('inputXDailyLimit')) document.getElementById('inputXDailyLimit').value = settings.x_daily_limit || '100';
+      if (document.getElementById('inputXDailyLimit')) document.getElementById('inputXDailyLimit').value = settings.x_daily_limit || '5';
       if (document.getElementById('inputXTelegramAlerts')) document.getElementById('inputXTelegramAlerts').checked = (settings.x_telegram_alerts_enabled !== '0');
       updateXTelegramUI(settings.x_telegram_alerts_enabled !== '0');
 
@@ -101,7 +178,7 @@ async function loadConfig() {
       if (document.getElementById('inputXWarmup')) document.getElementById('inputXWarmup').checked = (settings.x_warmup_enabled !== '0');
       if (document.getElementById('inputXHumanDwell')) document.getElementById('inputXHumanDwell').checked = (settings.x_human_dwell_enabled !== '0');
       if (document.getElementById('inputXAntiDuplicate')) document.getElementById('inputXAntiDuplicate').checked = (settings.x_anti_duplicate_enabled !== '0');
-      if (document.getElementById('inputXHourlyLimit')) document.getElementById('inputXHourlyLimit').value = settings.x_hourly_limit || '15';
+      if (document.getElementById('inputXHourlyLimit')) document.getElementById('inputXHourlyLimit').value = settings.x_hourly_limit || '3';
 
       // Cấu hình thời gian cmt chạy nền (Delay Presets: 1, 2, 3, 5 phút)
       const fbPreset = settings.fb_delay_preset || '2';
@@ -232,7 +309,7 @@ function renderSpintaxPreview(spintaxText) {
 }
 
 function escapeHtml(str) {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 // Test Gemini API Key
@@ -264,7 +341,6 @@ async function testGemini() {
 // Save Settings
 async function saveAllSettings() {
   const payload = {
-    gemini_api_key: document.getElementById('inputGeminiKey').value,
     min_delay: document.getElementById('inputMinDelay').value,
     max_delay: document.getElementById('inputMaxDelay').value,
     daily_limit: document.getElementById('inputDailyLimit').value,
@@ -273,8 +349,6 @@ async function saveAllSettings() {
     active_end: document.getElementById('inputActiveEnd').value,
     target_group_url: document.getElementById('inputTargetGroup') ? document.getElementById('inputTargetGroup').value : '',
     auto_like_enabled: (document.getElementById('inputAutoLike') && document.getElementById('inputAutoLike').checked) ? '1' : '0',
-    telegram_bot_token: document.getElementById('inputTelegramToken') ? document.getElementById('inputTelegramToken').value : '',
-    telegram_chat_id: document.getElementById('inputTelegramChatId') ? document.getElementById('inputTelegramChatId').value : '',
     telegram_alerts_enabled: (document.getElementById('inputTelegramAlerts') && document.getElementById('inputTelegramAlerts').checked) ? '1' : '0',
     threads_telegram_alerts_enabled: (document.getElementById('inputThreadsTelegramAlerts') && document.getElementById('inputThreadsTelegramAlerts').checked) ? '1' : '0',
     x_telegram_alerts_enabled: (document.getElementById('inputXTelegramAlerts') && document.getElementById('inputXTelegramAlerts').checked) ? '1' : '0',
@@ -290,22 +364,28 @@ async function saveAllSettings() {
     x_anti_duplicate_enabled: (document.getElementById('inputXAntiDuplicate') && document.getElementById('inputXAntiDuplicate').checked) ? '1' : '0',
     x_hourly_limit: document.getElementById('inputXHourlyLimit') ? document.getElementById('inputXHourlyLimit').value : '15',
   };
+  for (const [key, id] of Object.entries({gemini_api_key: 'inputGeminiKey', telegram_bot_token: 'inputTelegramToken', telegram_chat_id: 'inputTelegramChatId'})) {
+    const value = document.getElementById(id)?.value.trim();
+    if (value) payload[key] = value;
+  }
   await window.pywebview.api.save_settings(payload);
+  await loadConfig();
   showToast("Đã lưu cài đặt hệ thống & tối ưu!");
 }
 
 async function saveProxy() {
   const proxyStr = document.getElementById('inputProxy') ? document.getElementById('inputProxy').value.trim() : '';
+  if (!proxyStr) {
+    showToast("Nhập proxy mới; để trống sẽ giữ giá trị đã lưu", true);
+    return;
+  }
   await window.pywebview.api.set_setting("proxy_string", proxyStr);
-  showToast("Đã lưu cấu hình Proxy an toàn!");
+  await loadConfig();
+  showToast("Đã lưu Proxy!");
 }
 
 async function testProxy() {
   const proxyStr = document.getElementById('inputProxy') ? document.getElementById('inputProxy').value.trim() : '';
-  if (!proxyStr) {
-    showToast("Vui lòng nhập chuỗi Proxy (IP:Port hoặc IP:Port:User:Pass)", true);
-    return;
-  }
   showToast("Đang kiểm tra kết nối qua Proxy...");
   const res = await window.pywebview.api.test_proxy(proxyStr);
   if (res && res.success) {
@@ -318,10 +398,6 @@ async function testProxy() {
 async function testTelegram() {
   const token = document.getElementById('inputTelegramToken') ? document.getElementById('inputTelegramToken').value.trim() : '';
   const chatId = document.getElementById('inputTelegramChatId') ? document.getElementById('inputTelegramChatId').value.trim() : '';
-  if (!token || !chatId) {
-    showToast("Vui lòng nhập đủ Telegram Bot Token và Chat ID!", true);
-    return;
-  }
   showToast("Đang gửi tin nhắn test đến Telegram...");
   const res = await window.pywebview.api.test_telegram(token, chatId);
   if (res && res.success) {
@@ -329,6 +405,15 @@ async function testTelegram() {
   } else {
     showToast("Lỗi gửi Telegram: " + (res ? res.message : "Không phản hồi"), true);
   }
+}
+
+async function clearSavedSecret(key, inputId) {
+  const result = await window.pywebview.api.clear_secret(key);
+  if (result.success) {
+    document.getElementById(inputId).value = '';
+    await loadConfig();
+  }
+  showToast(result.message, !result.success);
 }
 
 async function saveRotationSettings() {
@@ -593,13 +678,13 @@ async function pollBackendState() {
       if (state.is_auto_running) {
         autoPill.innerText = 'Đã bật';
         autoPill.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800 animate-pulse';
-        btnAutoToggle.innerText = 'Đang tự bình luận...';
+        btnAutoToggle.innerText = reviewRequired ? 'Đang quét & đề xuất...' : 'Đang tự bình luận...';
         btnAutoToggle.classList.add('opacity-75');
         if (sidebarFbBadge) sidebarFbBadge.classList.remove('hidden');
       } else {
         autoPill.innerText = 'Đang dừng';
         autoPill.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700';
-        btnAutoToggle.innerText = 'Bật tự bình luận';
+        btnAutoToggle.innerText = reviewRequired ? 'Bật quét & đề xuất' : 'Bật tự bình luận';
         btnAutoToggle.classList.remove('opacity-75');
         if (sidebarFbBadge) sidebarFbBadge.classList.add('hidden');
       }
@@ -676,12 +761,14 @@ function renderLogsTable(logs) {
 window.addEventListener('pywebviewready', () => {
   loadConfig();
   loadCommentImageInfo();
+  loadApprovalQueue();
   // Poll state every 1.5 seconds
   setInterval(() => {
     pollBackendState();
     pollThreadsBackendState();
     pollXBackendState();
   }, 1500);
+  setInterval(() => { if (currentTab === 'queue') loadApprovalQueue(); }, 5000);
 });
 
 // ==================== THREADS AUTO BOT FUNCTIONS ====================
@@ -1003,7 +1090,7 @@ async function pollThreadsBackendState() {
           autoPill.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700';
         }
         if (btnToggle) {
-          btnToggle.innerText = 'Bật tự cào & bình luận';
+          btnToggle.innerText = reviewRequired ? 'Bật quét & đề xuất' : 'Bật tự cào & bình luận';
           btnToggle.classList.remove('opacity-75');
         }
         if (sidebarThreadsBadge) sidebarThreadsBadge.classList.add('hidden');
@@ -1140,8 +1227,10 @@ function updateXInterval(val) {
 
 function saveXDailyLimit(val) {
   if (window.pywebview && window.pywebview.api) {
-    window.pywebview.api.set_setting("x_daily_limit", String(val));
-    showToast(`Đã đổi giới hạn cmt 𝕏: ${val} bài/ngày!`);
+    const limit = Math.max(1, Math.min(250, Number.parseInt(val, 10) || 5));
+    document.getElementById('inputXDailyLimit').value = String(limit);
+    window.pywebview.api.set_setting("x_daily_limit", String(limit));
+    showToast(`Đã đổi giới hạn cmt 𝕏: ${limit} bài/ngày!`);
   }
 }
 
@@ -1248,13 +1337,13 @@ function updateXTelegramUI(enabled) {
 }
 
 async function runXScanOnly() {
-  showToast("Đang cào thử Tweet phim trên 𝕏...");
-  await window.pywebview.api.scan_x_test();
+  const result = await window.pywebview.api.scan_x_test();
+  showToast(result.message, !result.success);
 }
 
 async function toggleXAutoComment() {
-  showToast("Đang khởi động 𝕏 Auto Bot...");
-  await window.pywebview.api.start_x_auto();
+  const result = await window.pywebview.api.start_x_auto();
+  showToast(result.message, !result.success);
 }
 
 async function stopXAutoComment() {
@@ -1351,7 +1440,7 @@ async function pollXBackendState() {
           autoPill.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700';
         }
         if (btnToggle) {
-          btnToggle.innerText = 'Bật tự cào & bình luận';
+          btnToggle.innerText = reviewRequired ? 'Bật quét & đề xuất' : 'Bật tự cào & bình luận';
           btnToggle.classList.remove('opacity-75');
         }
         if (sidebarXBadge) sidebarXBadge.classList.add('hidden');

@@ -38,6 +38,8 @@ from core.threads_publisher import publish_one_threads_post
 from core.hot_film_publisher import publish_hot_film, resume_hot_film, resolve_hot_film_platform
 from core.comment_image import save_comment_image, selected_comment_image, comment_image_info, clear_comment_image
 from core.composer_probe import check_composers, check_comment_composer
+from core.approval_queue import (pending_approvals, get_approval, claim_approval, finish_approval,
+                                 reject_approval, resolve_approval, image_sha256)
 from core.x_engine import XEngine
 from core.x_worker import XWorker
 from core.telegram_notifier import TelegramNotifier
@@ -66,6 +68,7 @@ class DesktopAPI:
         self.x_live_status = "Hệ thống 𝕏 (Twitter) sẵn sàng."
         self.x_countdown_text = ""
         self.x_worker = XWorker(ui_callback=self._on_x_worker_event)
+        self._approval_lock = threading.Lock()
 
     def _on_worker_event(self, event_type, data):
         if event_type == "status":
@@ -99,6 +102,8 @@ class DesktopAPI:
 
     def save_settings(self, settings_dict):
         for k, v in settings_dict.items():
+            if k in {"gemini_api_key", "telegram_bot_token", "telegram_chat_id", "proxy_string"} and not str(v).strip():
+                continue
             set_setting(k, v)
         return True
 
@@ -107,14 +112,23 @@ class DesktopAPI:
         return True
 
     def test_gemini(self, api_key):
-        return AIEngine.test_gemini_connection(api_key)
+        return AIEngine.test_gemini_connection(api_key or get_setting("gemini_api_key", ""))
 
     def test_telegram(self, bot_token, chat_id):
-        success, msg = TelegramNotifier.test_connection(bot_token, chat_id)
+        success, msg = TelegramNotifier.test_connection(
+            bot_token or get_setting("telegram_bot_token", ""),
+            chat_id or get_setting("telegram_chat_id", ""),
+        )
         return {"success": success, "message": msg}
 
     def test_proxy(self, proxy_str):
-        return BrowserEngine.test_proxy(proxy_str)
+        return BrowserEngine.test_proxy(proxy_str or get_setting("proxy_string", ""))
+
+    def clear_secret(self, key):
+        if key not in {"gemini_api_key", "telegram_bot_token", "telegram_chat_id", "proxy_string"}:
+            return {"success": False, "message": "Trường bí mật không hợp lệ"}
+        set_setting(key, "")
+        return {"success": True, "message": "Đã xóa giá trị đã lưu"}
 
     def get_fanpages_list(self):
         pages = get_fanpages()
@@ -185,7 +199,8 @@ class DesktopAPI:
             self.login_browser.close()
             self.login_browser = None
         started = self.worker.start_auto()
-        return {"success": bool(started), "message": "Đã bật tự bình luận Facebook" if started else "Facebook chưa thể bắt đầu; xem trạng thái chi tiết"}
+        message = "Đã bật quét và tạo đề xuất Facebook" if get_setting("review_required", "1") == "1" else "Đã bật tự bình luận Facebook"
+        return {"success": bool(started), "message": message if started else "Facebook chưa thể bắt đầu; xem trạng thái chi tiết"}
 
     def stop_auto(self):
         self.worker.stop()
@@ -290,7 +305,8 @@ class DesktopAPI:
         if self.threads_publish_running or self.hot_publish_running or self.composer_check_running:
             return {"success": False, "message": "Đang đăng một bài Threads; hãy đợi hoàn tất"}
         started = self.threads_worker.start_auto()
-        return {"success": bool(started), "message": "Đã bật tự bình luận Threads" if started else "Threads chưa thể bắt đầu; xem trạng thái chi tiết"}
+        message = "Đã bật quét và tạo đề xuất Threads" if get_setting("review_required", "1") == "1" else "Đã bật tự bình luận Threads"
+        return {"success": bool(started), "message": message if started else "Threads chưa thể bắt đầu; xem trạng thái chi tiết"}
 
     def publish_threads_from_flexphim(self):
         with self.threads_publish_lock:
@@ -535,16 +551,17 @@ class DesktopAPI:
             return {"success": False, "message": "Đang kiểm tra khung soạn; hãy đợi hoàn tất"}
         if self.hot_publish_running:
             return {"success": False, "message": "Đang đăng phim hot; hãy đợi hoàn tất"}
-        self.x_worker.scan_only()
-        return True
+        started = self.x_worker.scan_only()
+        return {"success": bool(started), "message": "Đang quét thử X" if started else "X đang quét hoặc tạm dừng"}
 
     def start_x_auto(self):
         if self.composer_check_running:
             return {"success": False, "message": "Đang kiểm tra khung soạn; hãy đợi hoàn tất"}
         if self.hot_publish_running:
             return {"success": False, "message": "Đang đăng phim hot; hãy đợi hoàn tất"}
-        self.x_worker.start_auto()
-        return True
+        started = self.x_worker.start_auto()
+        message = "Đã bật quét và tạo đề xuất X" if get_setting("review_required", "1") == "1" else "Đã bật tự bình luận X"
+        return {"success": bool(started), "message": message if started else "X chưa thể bắt đầu; xem trạng thái chi tiết"}
 
     def stop_x_auto(self):
         self.x_worker.stop()
@@ -682,6 +699,94 @@ class DesktopAPI:
             return {"success": False, "message": "Nền tảng không hợp lệ"}
         success = resolve_comment_review(table, log_id, bool(was_sent))
         return {"success": success, "message": "Đã cập nhật kết quả kiểm tra" if success else "Bản ghi không còn cần kiểm tra"}
+
+    def get_approval_queue(self):
+        return pending_approvals()
+
+    def reject_queued_comment(self, queue_id):
+        success = reject_approval(queue_id)
+        return {"success": success, "message": "Đã bỏ qua đề xuất" if success else "Đề xuất không còn chờ duyệt"}
+
+    def approve_queued_comment(self, queue_id):
+        if not self._approval_lock.acquire(blocking=False):
+            return {"success": False, "message": "Đang gửi một bình luận khác; hãy đợi"}
+        try:
+            row = get_approval(queue_id)
+            if not row or row["status"] != "Chờ duyệt":
+                return {"success": False, "message": "Đề xuất không còn chờ duyệt"}
+            platform = row["platform"]
+            if self.hot_publish_running or self.composer_check_running or (platform == "threads" and self.threads_publish_running):
+                return {"success": False, "message": "Đang có tác vụ khác dùng phiên đăng nhập; hãy đợi hoàn tất"}
+            if platform == "facebook" and self.login_browser:
+                return {"success": False, "message": "Đóng cửa sổ đăng nhập Facebook trước khi duyệt gửi"}
+            table, limit_key, worker = {
+                "facebook": ("comment_logs", "daily_limit", self.worker),
+                "threads": ("threads_comment_logs", "threads_daily_limit", self.threads_worker),
+                "x": ("x_comment_logs", "x_daily_limit", self.x_worker),
+            }[platform]
+            if worker.is_running or getattr(worker, "scan_running", False):
+                return {"success": False, "message": "Dừng lượt quét cùng nền tảng trước khi duyệt gửi"}
+            if get_checkpoint_hold(platform):
+                return {"success": False, "message": "Tài khoản đang tạm dừng để xác minh"}
+            if self._today_count(table) >= int(get_setting(limit_key, "5")):
+                return {"success": False, "message": "Đã đạt giới hạn gửi trong ngày"}
+            if platform == "x":
+                hourly_limit = int(get_setting("x_hourly_limit", "3"))
+                if hourly_limit > 0 and self.x_worker.count_past_hour_comments() >= hourly_limit:
+                    return {"success": False, "message": "Đã đạt giới hạn gửi X trong 60 phút"}
+            if not valid_post_url(row["post_url"], platform):
+                return {"success": False, "message": "URL bài gốc không hợp lệ"}
+            quality = comment_quality_error(row["comment_content"], recent_sent_comments(table))
+            if quality:
+                return {"success": False, "message": quality}
+            if platform == "facebook" and row["page_name"] != get_selected_fanpage():
+                return {"success": False, "message": "Fanpage đã thay đổi; hãy chọn lại Page của đề xuất"}
+            try:
+                image_path = selected_comment_image() if row["image_sha256"] else ""
+                if row["image_sha256"] and image_sha256(image_path) != row["image_sha256"]:
+                    return {"success": False, "message": "Ảnh bình luận đã thay đổi; hãy tạo đề xuất mới"}
+            except (ValueError, OSError) as exc:
+                return {"success": False, "message": f"Không đọc được ảnh đã chọn: {exc}"}
+            if not claim_approval(queue_id):
+                return {"success": False, "message": "Đề xuất đã được xử lý"}
+
+            engine = None
+            try:
+                if platform == "facebook":
+                    engine = BrowserEngine(headless=False)
+                    switched, msg = engine.switch_to_fanpage(row["page_name"])
+                    success, msg = engine.comment_on_post(row["post_url"], row["comment_content"], image_path=image_path) if switched else (False, msg)
+                elif platform == "threads":
+                    engine = ThreadsEngine(headless=False)
+                    success, msg = engine.comment_on_thread(row["post_url"], row["comment_content"], image_path=image_path)
+                else:
+                    engine = XEngine(headless=False)
+                    success, msg = engine.comment_on_tweet(row["post_url"], row["comment_content"], image_path=image_path)
+            except Exception as exc:
+                success, msg = False, str(exc)
+            finally:
+                if engine:
+                    engine.close()
+
+            if is_checkpoint_message(msg):
+                set_checkpoint_hold(platform, msg)
+            uncertain = "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower()
+            status = "Đã gửi" if success else ("Cần kiểm tra" if uncertain or is_checkpoint_message(msg) else "Lỗi")
+            if platform == "facebook":
+                log_comment(row["post_url"], row["post_snippet"], row["comment_content"],
+                            row["page_name"], status, msg)
+            elif platform == "threads":
+                log_threads_comment(row["post_url"], row["post_snippet"], row["comment_content"], status=status, error=msg)
+            else:
+                log_x_comment(row["post_url"], row["post_snippet"], row["comment_content"], status=status, error=msg)
+            finish_approval(queue_id, status, msg)
+            return {"success": success, "message": msg, "status": status}
+        finally:
+            self._approval_lock.release()
+
+    def resolve_queued_comment(self, queue_id, was_sent):
+        success = resolve_approval(queue_id, bool(was_sent))
+        return {"success": success, "message": "Đã cập nhật kết quả kiểm tra" if success else "Đề xuất không còn cần kiểm tra"}
 
 def main():
     # 1. Khởi tạo cơ sở dữ liệu SQLite

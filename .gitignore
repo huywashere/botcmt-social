@@ -9,6 +9,7 @@ cookies.json
 
 # SQLite Database & Caches
 *.db
+*.db.dpapi
 bot_database.db
 threads_post_images/
 social_post_images/

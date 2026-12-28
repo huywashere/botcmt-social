@@ -10,6 +10,7 @@ from core.db import (
 )
 from core.guardrails import post_quality_error, comment_quality_error, is_checkpoint_message, conservative_scan_minutes
 from core.comment_image import selected_comment_image
+from core.approval_queue import queue_comment
 from core.ai_engine import AIEngine, is_movie_related
 from core.threads_engine import ThreadsEngine
 from core.telegram_notifier import TelegramNotifier
@@ -62,8 +63,9 @@ class ThreadsWorker:
             self.scan_running = True
         def _job():
             self.notify_ui("threads_status", "Đang quét thảo luận phim trên Threads...")
-            engine = ThreadsEngine(headless=True)
+            engine = None
             try:
+                engine = ThreadsEngine(headless=True)
                 posts = engine.scan_movie_threads(max_posts=5)
                 self.last_scanned_posts = []
                 for p in posts:
@@ -94,7 +96,8 @@ class ThreadsWorker:
                 self.notify_ui("threads_status", f"Lỗi quét Threads: {str(e)}")
             finally:
                 try:
-                    engine.close()
+                    if engine:
+                        engine.close()
                 finally:
                     with self._scan_lock:
                         self.scan_running = False
@@ -211,6 +214,17 @@ class ThreadsWorker:
                         if reason:
                             self.notify_ui("threads_status", f"Bỏ qua bình luận: {reason}")
                             log_skipped_post("threads_comment_logs", post_url, post_content[:100], comment_text, reason)
+                            continue
+
+                        if get_setting("review_required", "1") == "1":
+                            try:
+                                queued = queue_comment("threads", post_url, post_content[:400], comment_text,
+                                                       selected_comment_image())
+                            except (ValueError, OSError) as exc:
+                                self.notify_ui("threads_status", f"Không thể đưa vào hàng chờ: {exc}")
+                                continue
+                            self.notify_ui("threads_status", "Đã đưa bình luận vào hàng chờ duyệt." if queued
+                                           else "Bài đã có trong hàng chờ hoặc hàng chờ đã đầy.")
                             continue
 
                         # Thực hiện bình luận trên Threads
