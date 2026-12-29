@@ -4,8 +4,9 @@ import time
 import random
 import re
 import urllib.parse
+import threading
 from playwright.sync_api import sync_playwright
-from core.db import get_setting, log_threads_comment, is_threads_post_already_commented, claim_scan_slot
+from core.db import get_setting, log_threads_comment, is_threads_post_already_commented, claim_scan_slot, threads_account_key
 from core.ai_engine import is_vietnamese_text, is_blocked_post, is_movie_related
 from core.guardrails import valid_post_url, checkpoint_reason, confirm_comment_visible, normalize_image_paths
 from core.comment_image import attach_comment_image
@@ -27,9 +28,15 @@ def _log(*parts):
         sys.stdout.write(message.encode(encoding, errors="replace").decode(encoding))
 
 class ThreadsEngine:
-    _active_instance = None
+    _active_instances = {}
+    _active_lock = threading.Lock()
 
-    def __init__(self, headless=True, proxy=None):
+    def __init__(self, headless=True, proxy=None, account_id="default"):
+        self.account_id = account_id
+        self.account_key = threads_account_key(account_id)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.data_dir = THREADS_DATA_DIR if account_id == "default" else os.path.join(root, "threads_profiles", account_id)
+        os.makedirs(self.data_dir, exist_ok=True)
         self.headless = headless
         self.proxy = proxy or get_setting("proxy_string", "")
         self.playwright = None
@@ -119,10 +126,18 @@ class ThreadsEngine:
         if self.page:
             return self.page
 
-        if ThreadsEngine._active_instance and ThreadsEngine._active_instance != self:
-            raise RuntimeError("Phiên Threads đang được tác vụ khác sử dụng; hãy đóng phiên đó rồi thử lại")
+        with ThreadsEngine._active_lock:
+            active = ThreadsEngine._active_instances.get(self.account_id)
+            if active and active is not self:
+                raise RuntimeError("Phiên Threads này đang được tác vụ khác sử dụng; hãy đợi hoặc đóng phiên đăng nhập")
+            ThreadsEngine._active_instances[self.account_id] = self
 
-        self.playwright = sync_playwright().start()
+        try:
+            self.playwright = sync_playwright().start()
+        except Exception:
+            with ThreadsEngine._active_lock:
+                ThreadsEngine._active_instances.pop(self.account_id, None)
+            raise
 
         args = [
             "--disable-blink-features=AutomationControlled",
@@ -138,7 +153,7 @@ class ThreadsEngine:
         channel = "chrome" if chrome_path else None
 
         launch_kwargs = {
-            "user_data_dir": THREADS_DATA_DIR,
+            "user_data_dir": self.data_dir,
             "headless": self.headless,
             "viewport": {"width": 1280, "height": 800},
             "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -161,7 +176,6 @@ class ThreadsEngine:
                     raise e
                 time.sleep(2.0)
 
-        ThreadsEngine._active_instance = self
 
         if len(self.context.pages) > 0:
             self.page = self.context.pages[0]
@@ -190,8 +204,9 @@ class ThreadsEngine:
         except Exception:
             pass
         finally:
-            if ThreadsEngine._active_instance == self:
-                ThreadsEngine._active_instance = None
+            with ThreadsEngine._active_lock:
+                if ThreadsEngine._active_instances.get(self.account_id) is self:
+                    ThreadsEngine._active_instances.pop(self.account_id, None)
             self.context = None
             self.playwright = None
             self.page = None
@@ -204,7 +219,7 @@ class ThreadsEngine:
             import subprocess
             subprocess.Popen([
                 chrome_path,
-                f"--user-data-dir={THREADS_DATA_DIR}",
+                f"--user-data-dir={self.data_dir}",
                 "--no-first-run",
                 "--no-default-browser-check",
                 f"{BASE_URL}/"
@@ -268,7 +283,7 @@ class ThreadsEngine:
         Sử dụng cơ chế cào thông minh theo từ khóa phim ảnh.
         Nếu không có bài phim nào -> Tự động cào bài viết thường văn bản.
         """
-        remaining = claim_scan_slot("threads")
+        remaining = claim_scan_slot(self.account_key)
         if remaining:
             raise RuntimeError(f"Hãy đợi {remaining // 60 + 1} phút trước lượt quét Threads tiếp theo")
         self.start()

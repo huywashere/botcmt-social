@@ -18,25 +18,30 @@ def image_sha256(path):
     return digest.hexdigest()
 
 
-def queue_comment(platform, post_url, post_snippet, comment_content, image_path="", page_name="", max_pending=10):
+def queue_comment(platform, post_url, post_snippet, comment_content, image_path="", page_name="", max_pending=10, account_id="default"):
     if platform not in PLATFORMS:
         raise ValueError("Nền tảng không hợp lệ")
     digest = image_sha256(image_path)
     conn = get_db()
     try:
         conn.execute("BEGIN IMMEDIATE")
+        if platform == "threads" and conn.execute(
+            "SELECT 1 FROM threads_send_claims WHERE post_url = ?", (post_url,)
+        ).fetchone():
+            conn.commit()
+            return False
         pending = conn.execute(
-            "SELECT COUNT(*) FROM comment_approval_queue WHERE platform = ? AND status = 'Chờ duyệt'",
-            (platform,),
+            "SELECT COUNT(*) FROM comment_approval_queue WHERE platform = ? AND account_id = ? AND status = 'Chờ duyệt'",
+            (platform, account_id),
         ).fetchone()[0]
         if pending >= max_pending:
             conn.commit()
             return False
         cursor = conn.execute(
             "INSERT OR IGNORE INTO comment_approval_queue "
-            "(platform, post_url, post_snippet, comment_content, page_name, image_sha256) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (platform, post_url, post_snippet, comment_content, page_name, digest),
+            "(platform, post_url, post_snippet, comment_content, page_name, image_sha256, account_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (platform, post_url, post_snippet, comment_content, page_name, digest, account_id),
         )
         conn.commit()
         return cursor.rowcount == 1
@@ -48,9 +53,11 @@ def pending_approvals(limit=50):
     conn = get_db()
     try:
         rows = conn.execute(
-            "SELECT id, platform, post_url, post_snippet, comment_content, page_name, image_sha256, "
-            "status, error_message, created_at FROM comment_approval_queue "
-            "WHERE status IN ('Chờ duyệt', 'Cần kiểm tra') ORDER BY id DESC LIMIT ?",
+            "SELECT q.id, q.platform, q.post_url, q.post_snippet, q.comment_content, q.page_name, "
+            "q.image_sha256, q.account_id, a.label AS account_label, q.status, q.error_message, q.created_at "
+            "FROM comment_approval_queue AS q LEFT JOIN threads_accounts AS a "
+            "ON q.platform = 'threads' AND q.account_id = a.id "
+            "WHERE q.status IN ('Chờ duyệt', 'Cần kiểm tra') ORDER BY q.id DESC LIMIT ?",
             (limit,),
         ).fetchall()
         return [dict(row) for row in rows]
@@ -132,9 +139,11 @@ def resolve_approval(queue_id, was_sent):
             return False
         status = "Đã gửi" if was_sent else "Lỗi"
         table = {"facebook": "comment_logs", "threads": "threads_comment_logs", "x": "x_comment_logs"}[row["platform"]]
+        scope = " AND account_id = ?" if table == "threads_comment_logs" else ""
+        params = (row["post_url"], row["account_id"]) if scope else (row["post_url"],)
         existing = conn.execute(
-            f"SELECT id FROM {table} WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra') ORDER BY id DESC LIMIT 1",
-            (row["post_url"],),
+            f"SELECT id FROM {table} WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra'){scope} ORDER BY id DESC LIMIT 1",
+            params,
         ).fetchone()
         if existing:
             conn.execute(
@@ -147,6 +156,12 @@ def resolve_approval(queue_id, was_sent):
                     "INSERT INTO comment_logs (post_url, post_snippet, comment_content, page_name, status, error_message, created_at) "
                     "VALUES (?, ?, ?, ?, 'Đã gửi', 'Đã kiểm tra thủ công', datetime('now', 'localtime'))",
                     (row["post_url"], row["post_snippet"], row["comment_content"], row["page_name"]),
+                )
+            elif table == "threads_comment_logs":
+                conn.execute(
+                    "INSERT INTO threads_comment_logs (post_url, post_snippet, comment_content, status, error_message, account_id, created_at) "
+                    "VALUES (?, ?, ?, 'Đã gửi', 'Đã kiểm tra thủ công', ?, datetime('now', 'localtime'))",
+                    (row["post_url"], row["post_snippet"], row["comment_content"], row["account_id"]),
                 )
             else:
                 conn.execute(

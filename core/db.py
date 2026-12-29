@@ -4,6 +4,8 @@ import json
 import csv
 import uuid
 import time
+import re
+import uuid
 from datetime import datetime
 from core.secret_store import SECRET_KEYS, protect, reveal
 
@@ -86,6 +88,26 @@ def init_db():
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """)
+    columns = {row["name"] for row in cursor.execute("PRAGMA table_info(threads_comment_logs)")}
+    if "account_id" not in columns:
+        cursor.execute("ALTER TABLE threads_comment_logs ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'")
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS threads_accounts (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+    cursor.execute("INSERT OR IGNORE INTO threads_accounts (id, label) VALUES ('default', 'Threads mặc định')")
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS threads_send_claims (
+        post_url TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        claimed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
 
     # X (Twitter) Comments history
     cursor.execute("""
@@ -138,6 +160,9 @@ def init_db():
         UNIQUE(platform, post_url)
     )
     """)
+    approval_columns = {row["name"] for row in cursor.execute("PRAGMA table_info(comment_approval_queue)")}
+    if "account_id" not in approval_columns:
+        cursor.execute("ALTER TABLE comment_approval_queue ADD COLUMN account_id TEXT NOT NULL DEFAULT 'default'")
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS threads_published_posts (
@@ -335,7 +360,7 @@ def set_setting(key, value):
 
 def claim_scan_slot(platform, min_seconds=600):
     """Atomically reserve a scan; return seconds left when it is too soon."""
-    if platform not in {"facebook", "threads"}:
+    if platform not in {"facebook", "threads"} and not re.fullmatch(r"threads:[0-9a-f]{32}", platform):
         raise ValueError("Unknown scan platform")
     conn = get_db()
     try:
@@ -366,8 +391,77 @@ def get_all_settings():
     return settings
 
 
+def list_threads_accounts():
+    conn = get_db()
+    try:
+        return [dict(row) for row in conn.execute(
+            "SELECT id, label, enabled, created_at FROM threads_accounts ORDER BY created_at, id"
+        ).fetchall()]
+    finally:
+        conn.close()
+
+
+def add_threads_account(label):
+    label = str(label or "").strip()
+    if not 1 <= len(label) <= 50:
+        raise ValueError("Tên tài khoản cần từ 1 đến 50 ký tự")
+    account_id = uuid.uuid4().hex
+    conn = get_db()
+    try:
+        conn.execute("INSERT INTO threads_accounts (id, label) VALUES (?, ?)", (account_id, label))
+        conn.commit()
+    finally:
+        conn.close()
+    return account_id
+
+
+def threads_account(account_id):
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT id, label, enabled FROM threads_accounts WHERE id = ?", (account_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def threads_account_key(account_id):
+    if account_id == "default":
+        return "threads"
+    if not re.fullmatch(r"[0-9a-f]{32}", str(account_id)) or not threads_account(account_id):
+        raise ValueError("Tài khoản Threads không hợp lệ")
+    return f"threads:{account_id}"
+
+
+def claim_threads_send(post_url, account_id):
+    """Reserve one target across all Threads workers before a direct send."""
+    threads_account_key(account_id)
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        logged = conn.execute(
+            "SELECT 1 FROM threads_comment_logs WHERE post_url = ? AND status IN ('Đã gửi', 'Cần kiểm tra') LIMIT 1",
+            (post_url,),
+        ).fetchone()
+        queued = conn.execute(
+            "SELECT 1 FROM comment_approval_queue WHERE platform = 'threads' AND post_url = ? "
+            "AND status IN ('Chờ duyệt', 'Cần kiểm tra', 'Đã gửi') LIMIT 1",
+            (post_url,),
+        ).fetchone()
+        if logged or queued:
+            conn.commit()
+            return False
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO threads_send_claims (post_url, account_id) VALUES (?, ?)",
+            (post_url, account_id),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+
+
 def set_checkpoint_hold(platform, reason):
-    if platform not in {"facebook", "threads", "x"}:
+    if platform not in {"facebook", "threads", "x"} and not re.fullmatch(r"threads:[0-9a-f]{32}", platform):
         raise ValueError("Unknown platform")
     conn = get_db()
     try:
@@ -382,7 +476,7 @@ def set_checkpoint_hold(platform, reason):
 
 
 def get_checkpoint_hold(platform):
-    if platform not in {"facebook", "threads", "x"}:
+    if platform not in {"facebook", "threads", "x"} and not re.fullmatch(r"threads:[0-9a-f]{32}", platform):
         raise ValueError("Unknown platform")
     conn = get_db()
     try:
@@ -395,7 +489,7 @@ def get_checkpoint_hold(platform):
 
 
 def clear_checkpoint_hold(platform):
-    if platform not in {"facebook", "threads", "x"}:
+    if platform not in {"facebook", "threads", "x"} and not re.fullmatch(r"threads:[0-9a-f]{32}", platform):
         raise ValueError("Unknown platform")
     conn = get_db()
     try:
@@ -605,44 +699,50 @@ def get_recent_logs(limit=50):
     return [dict(r) for r in rows]
 
 
-def count_sent_comments(table, since, until):
+def count_sent_comments(table, since, until, account_id=None):
     if table not in {"comment_logs", "threads_comment_logs", "x_comment_logs"}:
         raise ValueError("Unknown comment log table")
     conn = get_db()
     try:
+        scope = " AND account_id = ?" if table == "threads_comment_logs" and account_id is not None else ""
+        params = ("Đã gửi", since, until) + ((account_id,) if scope else ())
         row = conn.execute(
-            f"SELECT COUNT(*) FROM {table} WHERE status = ? AND created_at >= ? AND created_at < ?",
-            ("Đã gửi", since, until),
+            f"SELECT COUNT(*) FROM {table} WHERE status = ? AND created_at >= ? AND created_at < ?{scope}",
+            params,
         ).fetchone()
         return row[0]
     finally:
         conn.close()
 
 
-def recent_sent_comments(table, limit=30):
+def recent_sent_comments(table, limit=30, account_id=None):
     if table not in {"comment_logs", "threads_comment_logs", "x_comment_logs"}:
         raise ValueError("Unknown comment log table")
     conn = get_db()
     try:
+        scope = " AND account_id = ?" if table == "threads_comment_logs" and account_id is not None else ""
+        params = ("Đã gửi",) + ((account_id,) if scope else ()) + (limit,)
         rows = conn.execute(
-            f"SELECT comment_content FROM {table} WHERE status = ? ORDER BY id DESC LIMIT ?",
-            ("Đã gửi", limit),
+            f"SELECT comment_content FROM {table} WHERE status = ?{scope} ORDER BY id DESC LIMIT ?",
+            params,
         ).fetchall()
         return [row[0] for row in rows]
     finally:
         conn.close()
 
 
-def log_skipped_post(table, post_url, snippet, comment, reason, page_name=""):
+def log_skipped_post(table, post_url, snippet, comment, reason, page_name="", account_id="default"):
     """Keep one skip reason per post and day so repeated scans do not flood logs."""
     if table not in {"comment_logs", "threads_comment_logs", "x_comment_logs"} or not post_url:
         return
     conn = get_db()
     try:
+        scope = " AND account_id = ?" if table == "threads_comment_logs" else ""
+        params = (post_url, reason) + ((account_id,) if scope else ())
         existing = conn.execute(
             f"SELECT 1 FROM {table} WHERE post_url = ? AND status = 'Bỏ qua' "
-            "AND error_message = ? AND created_at >= date('now', 'localtime') LIMIT 1",
-            (post_url, reason),
+            f"AND error_message = ? AND created_at >= date('now', 'localtime'){scope} LIMIT 1",
+            params,
         ).fetchone()
         if existing:
             return
@@ -651,6 +751,12 @@ def log_skipped_post(table, post_url, snippet, comment, reason, page_name=""):
                 "INSERT INTO comment_logs (post_url, post_snippet, comment_content, page_name, status, error_message, created_at) "
                 "VALUES (?, ?, ?, ?, 'Bỏ qua', ?, datetime('now', 'localtime'))",
                 (post_url, snippet, comment, page_name, reason),
+            )
+        elif table == "threads_comment_logs":
+            conn.execute(
+                "INSERT INTO threads_comment_logs (post_url, post_snippet, comment_content, status, error_message, account_id, created_at) "
+                "VALUES (?, ?, ?, 'Bỏ qua', ?, ?, datetime('now', 'localtime'))",
+                (post_url, snippet, comment, reason, account_id),
             )
         else:
             conn.execute(
@@ -706,20 +812,23 @@ def is_post_already_commented(post_url):
     return row is not None
 
 # ==================== THREADS DATABASE HELPERS ====================
-def log_threads_comment(post_url, post_snippet, comment_content, status="Đã gửi", error=""):
+def log_threads_comment(post_url, post_snippet, comment_content, status="Đã gửi", error="", account_id="default"):
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO threads_comment_logs (post_url, post_snippet, comment_content, status, error_message, created_at)
-        VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))
-    """, (post_url, post_snippet, comment_content, status, error))
+        INSERT INTO threads_comment_logs (post_url, post_snippet, comment_content, status, error_message, account_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+    """, (post_url, post_snippet, comment_content, status, error, account_id))
     conn.commit()
     conn.close()
 
-def get_recent_threads_logs(limit=50):
+def get_recent_threads_logs(limit=50, account_id=None):
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM threads_comment_logs ORDER BY id DESC LIMIT ?", (limit,))
+    if account_id is None:
+        cursor.execute("SELECT * FROM threads_comment_logs ORDER BY id DESC LIMIT ?", (limit,))
+    else:
+        cursor.execute("SELECT * FROM threads_comment_logs WHERE account_id = ? ORDER BY id DESC LIMIT ?", (account_id, limit))
     rows = cursor.fetchall()
     conn.close()
     return [dict(r) for r in rows]
@@ -732,6 +841,8 @@ def is_threads_post_already_commented(post_url):
     if not row:
         row = cursor.execute("SELECT id FROM comment_approval_queue WHERE platform = 'threads' AND post_url = ? "
                              "AND status IN ('Chờ duyệt', 'Cần kiểm tra', 'Đã gửi')", (post_url,)).fetchone()
+    if not row:
+        row = cursor.execute("SELECT 1 FROM threads_send_claims WHERE post_url = ?", (post_url,)).fetchone()
     conn.close()
     return row is not None
 

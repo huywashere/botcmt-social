@@ -5,5 +5,5 @@ currentDir = fso.GetParentFolderName(WScript.ScriptFullName)
 Set WshShell = CreateObject("WScript.Shell")
 WshShell.CurrentDirectory = currentDir
 
-' Chạy ngầm 100% không mở màn hình đen
-WshShell.Run "cmd /c start """" pythonw """ & currentDir & "\main.py""", 0, False
+' Chạy trực tiếp bằng pythonw, không tạo cửa sổ cmd.
+WshShell.Run "pythonw.exe """ & currentDir & "\launcher.pyw""", 1, False

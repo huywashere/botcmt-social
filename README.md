@@ -56,7 +56,7 @@ c:\bot-cmt fb\
 ## 🚀 Hướng Dẫn Sử Dụng
 
 ### Bước 1: Khởi động phần mềm
-- Nhấp đúp vào file `run.bat` (hoặc chạy lệnh `python main.py` trong terminal).
+- Nhấp đúp **Khoi Dong Bot (Khong Terminal).lnk** hoặc `Chay_Khong_Terminal.vbs` để mở giao diện không có cửa sổ terminal. File `run.bat` dành cho lúc cần xem lỗi trực tiếp trong terminal. Nếu khởi động nền thất bại, xem `bot_startup_error.log` trong thư mục dự án.
 
 ### Bước 2: Đăng nhập Facebook
 - Vào tab **Tài khoản & Page** -> Bấm **"Mở trình duyệt đăng nhập Facebook"**.
@@ -82,6 +82,7 @@ c:\bot-cmt fb\
 
 ### Đăng một bài Threads từ FlexPhim
 
+- Tab Threads cho phép thêm nhiều tài khoản. Chọn một tài khoản rồi bấm **Đăng nhập Threads**; mỗi tài khoản có profile trình duyệt, giới hạn ngày, thời gian nghỉ quét và trạng thái xác minh riêng. Bấm **Chạy tất cả** để chạy các worker đồng thời; mặc định worker chỉ tạo đề xuất chờ duyệt. Đóng cửa sổ Chrome đăng nhập của tài khoản đó trước khi quét. Chức năng đăng phim tự động dùng tài khoản Threads mặc định.
 - Đăng nhập Threads, đóng cửa sổ Chrome đăng nhập và bấm **Kiểm tra đăng nhập**.
 - Trong tab Threads, bấm **Tạo & đăng 1 bài phim**. Mỗi lần bấm chỉ xử lý một phim; không tự đăng theo lịch.
 - Bot đọc danh sách phim công khai của FlexPhim, lấy mô tả và một ảnh cảnh phim trên trang, tạo caption bám mô tả rồi đăng bằng tài khoản Threads đang đăng nhập.

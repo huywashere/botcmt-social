@@ -8,6 +8,7 @@ let selectedXPost = null;
 let currentXLogs = [];
 let approvalQueueItems = [];
 let reviewRequired = true;
+let threadsAccounts = [];
 
 // Clock update
 setInterval(() => {
@@ -62,7 +63,7 @@ async function loadApprovalQueue() {
       const id = Number(item.id);
       const review = item.status === 'Cần kiểm tra';
       return `<div class="rounded-xl border border-dark-border bg-dark-card p-4 space-y-2">
-        <div class="flex items-center justify-between gap-3 text-xs text-slate-400"><span>${escapeHtml(item.platform.toUpperCase())} · ${escapeHtml(item.status)}${item.page_name ? ' · ' + escapeHtml(item.page_name) : ''}</span><span>${escapeHtml(item.created_at)}</span></div>
+        <div class="flex items-center justify-between gap-3 text-xs text-slate-400"><span>${escapeHtml(item.platform.toUpperCase())} · ${escapeHtml(item.status)}${item.page_name ? ' · ' + escapeHtml(item.page_name) : ''}${item.account_label ? ' · ' + escapeHtml(item.account_label) : ''}</span><span>${escapeHtml(item.created_at)}</span></div>
         <p class="text-xs text-slate-400">Bài gốc: ${escapeHtml(item.post_snippet)}</p>
         <p class="text-sm text-slate-100">Bình luận: ${escapeHtml(item.comment_content)}${item.image_sha256 ? ' · Có ảnh đính kèm' : ''}</p>
         ${item.error_message ? `<p class="text-xs text-amber-300">${escapeHtml(item.error_message)}</p>` : ''}
@@ -760,6 +761,7 @@ function renderLogsTable(logs) {
 // Window ready initialization
 window.addEventListener('pywebviewready', () => {
   loadConfig();
+  loadThreadsAccounts();
   loadCommentImageInfo();
   loadApprovalQueue();
   // Poll state every 1.5 seconds
@@ -769,9 +771,62 @@ window.addEventListener('pywebviewready', () => {
     pollXBackendState();
   }, 1500);
   setInterval(() => { if (currentTab === 'queue') loadApprovalQueue(); }, 5000);
+  setInterval(() => { if (currentTab === 'threads') loadThreadsAccounts(); }, 5000);
 });
 
 // ==================== THREADS AUTO BOT FUNCTIONS ====================
+async function loadThreadsAccounts() {
+  if (!window.pywebview?.api) return;
+  const result = await window.pywebview.api.get_threads_accounts();
+  threadsAccounts = result.accounts || [];
+  const picker = document.getElementById('threadsAccountSelect');
+  if (picker) {
+    picker.innerHTML = threadsAccounts.map(account =>
+      `<option value="${escapeHtml(account.id)}">${escapeHtml(account.label)}</option>`).join('');
+    picker.value = result.selected;
+  }
+  const defaultPublisher = document.getElementById('btnThreadsPublishFilm');
+  if (defaultPublisher) {
+    defaultPublisher.disabled = result.selected !== 'default';
+    defaultPublisher.title = result.selected === 'default' ? '' : 'Chức năng đăng phim dùng tài khoản Threads mặc định';
+  }
+  const status = document.getElementById('threadsAccountsStatus');
+  if (status) status.innerHTML = threadsAccounts.map(account => {
+    const state = account.checkpoint_hold ? 'Cần xác minh' : account.is_running ? 'Đang chạy' : account.scan_running ? 'Đang quét' : 'Đang dừng';
+    const color = account.checkpoint_hold ? 'text-amber-300 border-amber-700' : account.is_running ? 'text-emerald-300 border-emerald-700' : 'text-slate-300 border-dark-border';
+    return `<span class="rounded-full border px-2 py-0.5 ${color}">${escapeHtml(account.label)} · ${state}</span>`;
+  }).join('');
+}
+
+async function addThreadsAccount() {
+  const input = document.getElementById('threadsAccountName');
+  const result = await window.pywebview.api.add_threads_account(input.value.trim());
+  showToast(result.message, !result.success);
+  if (result.success) {
+    input.value = '';
+    await loadThreadsAccounts();
+  }
+}
+
+async function selectThreadsAccount(id) {
+  const result = await window.pywebview.api.select_threads_account(id);
+  showToast(result.message, !result.success);
+  await loadThreadsAccounts();
+  await pollThreadsBackendState();
+}
+
+async function startAllThreadsAccounts() {
+  const result = await window.pywebview.api.start_all_threads_auto();
+  showToast(result.message, !result.success);
+  await loadThreadsAccounts();
+}
+
+async function stopAllThreadsAccounts() {
+  const result = await window.pywebview.api.stop_all_threads_auto();
+  showToast(result.message, !result.success);
+  await loadThreadsAccounts();
+}
+
 function saveThreadsKeywords(val) {
   if (window.pywebview && window.pywebview.api) {
     window.pywebview.api.set_setting("threads_keywords", val);
@@ -788,8 +843,8 @@ function updateThreadsInterval(val) {
 }
 
 async function openThreadsLoginBrowser() {
-  showToast("Đang mở trình duyệt riêng biệt đăng nhập Threads...");
-  await window.pywebview.api.open_threads_login_browser();
+  const result = await window.pywebview.api.open_threads_login_browser();
+  showToast(result.message, !result.success);
 }
 
 async function checkThreadsLoginStatus() {
@@ -802,6 +857,7 @@ async function checkThreadsLoginStatus() {
       badge.className = "text-emerald-400 font-semibold";
     }
     showToast("Tài khoản Threads đã sẵn sàng!");
+    await loadThreadsAccounts();
   } else {
     if (badge) {
       badge.innerText = "Trạng thái: Chưa đăng nhập Threads";

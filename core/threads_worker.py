@@ -6,7 +6,7 @@ from core.db import (
     get_setting, set_setting, log_threads_comment,
     is_threads_post_already_commented, get_recent_threads_logs,
     count_sent_comments, recent_sent_comments, log_skipped_post,
-    get_checkpoint_hold, set_checkpoint_hold
+    get_checkpoint_hold, set_checkpoint_hold, threads_account_key, claim_threads_send
 )
 from core.guardrails import post_quality_error, comment_quality_error, is_checkpoint_message, conservative_scan_minutes
 from core.comment_image import selected_comment_image
@@ -16,7 +16,9 @@ from core.threads_engine import ThreadsEngine
 from core.telegram_notifier import TelegramNotifier
 
 class ThreadsWorker:
-    def __init__(self, ui_callback=None):
+    def __init__(self, ui_callback=None, account_id="default"):
+        self.account_id = account_id
+        self.account_key = threads_account_key(account_id)
         self.is_running = False
         self.worker_thread = None
         self.ui_callback = ui_callback
@@ -49,11 +51,11 @@ class ThreadsWorker:
     def count_today_comments(self):
         """Đếm số bình luận Threads đã gửi thành công trong ngày hôm nay"""
         today = datetime.now().date()
-        return count_sent_comments("threads_comment_logs", str(today), str(today + timedelta(days=1)))
+        return count_sent_comments("threads_comment_logs", str(today), str(today + timedelta(days=1)), self.account_id)
 
     def scan_only(self):
         """Chức năng 'Quét thử Threads - chưa gửi' để xem trước danh sách bài cào được và cmt dự kiến"""
-        if get_checkpoint_hold("threads"):
+        if get_checkpoint_hold(self.account_key):
             self.notify_ui("threads_status", "Threads đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập.")
             return False
         with self._scan_lock:
@@ -65,7 +67,7 @@ class ThreadsWorker:
             self.notify_ui("threads_status", "Đang quét thảo luận phim trên Threads...")
             engine = None
             try:
-                engine = ThreadsEngine(headless=True)
+                engine = ThreadsEngine(headless=True, account_id=self.account_id)
                 posts = engine.scan_movie_threads(max_posts=5)
                 self.last_scanned_posts = []
                 for p in posts:
@@ -92,7 +94,7 @@ class ThreadsWorker:
                 self.notify_ui("threads_status", f"Quét Threads hoàn tất. Tìm thấy {len(self.last_scanned_posts)} bài thảo luận phim.")
             except Exception as e:
                 if is_checkpoint_message(str(e)):
-                    set_checkpoint_hold("threads", str(e))
+                    set_checkpoint_hold(self.account_key, str(e))
                 self.notify_ui("threads_status", f"Lỗi quét Threads: {str(e)}")
             finally:
                 try:
@@ -107,7 +109,7 @@ class ThreadsWorker:
 
     def start_auto(self):
         """Bắt đầu chu trình tự động cào bài và bình luận thông minh trên Threads"""
-        if get_checkpoint_hold("threads"):
+        if get_checkpoint_hold(self.account_key):
             self.notify_ui("threads_status", "Threads đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập.")
             return False
         if not get_setting("gemini_api_key", "").strip():
@@ -120,16 +122,16 @@ class ThreadsWorker:
             self.is_running = True
 
         self.last_stop_reason = ""
-        set_setting("threads_auto_comment_enabled", "1")
+        set_setting(f"threads_auto_comment_enabled:{self.account_id}", "1")
         self.notify_ui("threads_auto_state_changed", True)
 
         def _loop():
             try:
                 self.notify_ui("threads_status", "Bot Threads đang kiểm tra phiên đăng nhập...")
-                self.engine = ThreadsEngine(headless=True)
+                self.engine = ThreadsEngine(headless=True, account_id=self.account_id)
                 if not self.engine.check_is_logged_in():
                     self.last_stop_reason = "Phiên Threads không hợp lệ hoặc cần xác minh thủ công."
-                    set_checkpoint_hold("threads", self.last_stop_reason)
+                    set_checkpoint_hold(self.account_key, self.last_stop_reason)
                     self.notify_ui("threads_status", self.last_stop_reason)
                     self.is_running = False
                     return
@@ -183,7 +185,7 @@ class ThreadsWorker:
                         reason = post_quality_error(p, "threads", int(get_setting("max_post_age_hours", "24")))
                         if reason:
                             self.notify_ui("threads_status", f"Bỏ qua bài: {reason}")
-                            log_skipped_post("threads_comment_logs", p.get("url", ""), p.get("content", "")[:100], "", reason)
+                            log_skipped_post("threads_comment_logs", p.get("url", ""), p.get("content", "")[:100], "", reason, account_id=self.account_id)
                             continue
 
                         post_url = p["url"]
@@ -210,16 +212,16 @@ class ThreadsWorker:
                             is_general_post=is_general,
                             require_ai=True
                         )
-                        reason = comment_quality_error(comment_text, recent_sent_comments("threads_comment_logs"))
+                        reason = comment_quality_error(comment_text, recent_sent_comments("threads_comment_logs", account_id=self.account_id))
                         if reason:
                             self.notify_ui("threads_status", f"Bỏ qua bình luận: {reason}")
-                            log_skipped_post("threads_comment_logs", post_url, post_content[:100], comment_text, reason)
+                            log_skipped_post("threads_comment_logs", post_url, post_content[:100], comment_text, reason, account_id=self.account_id)
                             continue
 
                         if get_setting("review_required", "1") == "1":
                             try:
                                 queued = queue_comment("threads", post_url, post_content[:400], comment_text,
-                                                       selected_comment_image())
+                                                       selected_comment_image(), account_id=self.account_id)
                             except (ValueError, OSError) as exc:
                                 self.notify_ui("threads_status", f"Không thể đưa vào hàng chờ: {exc}")
                                 continue
@@ -233,18 +235,21 @@ class ThreadsWorker:
                             image_path = selected_comment_image()
                         except ValueError as exc:
                             self.notify_ui("threads_status", str(exc))
-                            log_skipped_post("threads_comment_logs", post_url, post_content[:100], comment_text, str(exc))
+                            log_skipped_post("threads_comment_logs", post_url, post_content[:100], comment_text, str(exc), account_id=self.account_id)
+                            continue
+                        if not claim_threads_send(post_url, self.account_id):
+                            self.notify_ui("threads_status", "Bài đã được tài khoản Threads khác giữ để gửi; bỏ qua.")
                             continue
                         success, msg = self.engine.comment_on_thread(post_url, comment_text, image_path=image_path)
                         if is_checkpoint_message(msg):
-                            log_threads_comment(post_url, post_content, comment_text, status="Checkpoint", error=msg)
+                            log_threads_comment(post_url, post_content, comment_text, status="Checkpoint", error=msg, account_id=self.account_id)
                             self.last_stop_reason = "Threads yêu cầu xác minh. Hãy xử lý thủ công trong trình duyệt."
-                            set_checkpoint_hold("threads", self.last_stop_reason)
+                            set_checkpoint_hold(self.account_key, self.last_stop_reason)
                             self.notify_ui("threads_status", self.last_stop_reason)
                             self.is_running = False
                             break
                         if "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower():
-                            log_threads_comment(post_url, post_content, comment_text, status="Cần kiểm tra", error=msg)
+                            log_threads_comment(post_url, post_content, comment_text, status="Cần kiểm tra", error=msg, account_id=self.account_id)
                             self.last_stop_reason = "Chưa xác nhận được kết quả gửi. Kiểm tra bài viết thủ công trước khi chạy tiếp."
                             self.notify_ui("threads_status", self.last_stop_reason)
                             self.is_running = False
@@ -253,7 +258,7 @@ class ThreadsWorker:
                         if success:
                             consecutive_errors = 0
                             commented_this_round += 1
-                            log_threads_comment(post_url, post_content, comment_text, status="Đã gửi")
+                            log_threads_comment(post_url, post_content, comment_text, status="Đã gửi", account_id=self.account_id)
                             self.notify_ui("threads_status", f"Đã gửi cmt thành công lên bài Threads: {post_url[:35]}...")
 
                             # Bắn thông báo Telegram
@@ -287,7 +292,7 @@ class ThreadsWorker:
 
                         else:
                             consecutive_errors += 1
-                            log_threads_comment(post_url, post_content, comment_text, status="Lỗi", error=msg)
+                            log_threads_comment(post_url, post_content, comment_text, status="Lỗi", error=msg, account_id=self.account_id)
                             self.notify_ui("threads_status", f"Lỗi cmt Threads: {msg}")
 
                             if consecutive_errors >= 4:
@@ -319,7 +324,7 @@ class ThreadsWorker:
                 self.last_stop_reason = ("Threads yêu cầu xác minh. Hãy xử lý thủ công trong trình duyệt."
                                          if is_checkpoint_message(err_text) else f"Lỗi Threads: {err_text}")
                 if is_checkpoint_message(err_text):
-                    set_checkpoint_hold("threads", self.last_stop_reason)
+                    set_checkpoint_hold(self.account_key, self.last_stop_reason)
                 self.notify_ui("threads_status", self.last_stop_reason)
             finally:
                 if self.engine:
@@ -329,7 +334,7 @@ class ThreadsWorker:
                         pass
                     self.engine = None
                 self.is_running = False
-                set_setting("threads_auto_comment_enabled", "0")
+                set_setting(f"threads_auto_comment_enabled:{self.account_id}", "0")
                 self.notify_ui("threads_auto_state_changed", False)
                 self.notify_ui("threads_countdown", "")
                 self.notify_ui("threads_status", self.last_stop_reason or "Hệ thống Threads Auto Bot đã dừng.")

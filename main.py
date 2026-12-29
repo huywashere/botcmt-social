@@ -26,7 +26,8 @@ from core.db import (
     count_sent_comments, recent_sent_comments, resolve_comment_review,
     is_post_already_commented, is_threads_post_already_commented, is_x_post_already_commented,
     get_checkpoint_hold, set_checkpoint_hold, clear_checkpoint_hold, recent_threads_posts, recent_hot_posts,
-    hot_batch_rows
+    hot_batch_rows, list_threads_accounts, add_threads_account, threads_account,
+    threads_account_key
 )
 from core.guardrails import valid_post_url, comment_quality_error, is_checkpoint_message
 from core.ai_engine import AIEngine
@@ -54,7 +55,13 @@ class DesktopAPI:
         # Threads State
         self.threads_live_status = "Hệ thống Threads sẵn sàng."
         self.threads_countdown_text = ""
-        self.threads_worker = ThreadsWorker(ui_callback=self._on_threads_worker_event)
+        self.threads_workers = {}
+        self.threads_status_by_account = {}
+        self.threads_countdown_by_account = {}
+        selected = get_setting("threads_selected_account", "default")
+        self.selected_threads_account = selected if threads_account(selected) else "default"
+        for account in list_threads_accounts():
+            self._ensure_threads_worker(account["id"])
         self.threads_publish_running = False
         self.threads_publish_status = ""
         self.threads_publish_lock = threading.Lock()
@@ -79,14 +86,53 @@ class DesktopAPI:
             if not data:
                 self.countdown_text = ""
 
-    def _on_threads_worker_event(self, event_type, data):
+    @property
+    def threads_worker(self):
+        return self._ensure_threads_worker(self.selected_threads_account)
+
+    def _ensure_threads_worker(self, account_id):
+        if account_id not in self.threads_workers:
+            self.threads_workers[account_id] = ThreadsWorker(
+                account_id=account_id,
+                ui_callback=lambda event, data, aid=account_id: self._on_threads_worker_event(aid, event, data),
+            )
+        return self.threads_workers[account_id]
+
+    def _on_threads_worker_event(self, account_id, event_type, data):
         if event_type == "threads_status":
-            self.threads_live_status = str(data)
+            self.threads_status_by_account[account_id] = str(data)
         elif event_type == "threads_countdown":
-            self.threads_countdown_text = str(data)
+            self.threads_countdown_by_account[account_id] = str(data)
         elif event_type == "threads_auto_state_changed":
             if not data:
-                self.threads_countdown_text = ""
+                self.threads_countdown_by_account[account_id] = ""
+
+    def get_threads_accounts(self):
+        return {
+            "selected": self.selected_threads_account,
+            "accounts": [{**row,
+                          "is_running": self._ensure_threads_worker(row["id"]).is_running,
+                          "scan_running": self._ensure_threads_worker(row["id"]).scan_running,
+                          "checkpoint_hold": get_checkpoint_hold(threads_account_key(row["id"]))}
+                         for row in list_threads_accounts()],
+        }
+
+    def add_threads_account(self, label):
+        try:
+            account_id = add_threads_account(label)
+        except ValueError as exc:
+            return {"success": False, "message": str(exc)}
+        self._ensure_threads_worker(account_id)
+        self.selected_threads_account = account_id
+        set_setting("threads_selected_account", account_id)
+        return {"success": True, "account_id": account_id, "message": "Đã thêm tài khoản; hãy đăng nhập profile mới"}
+
+    def select_threads_account(self, account_id):
+        if not threads_account(account_id):
+            return {"success": False, "message": "Tài khoản Threads không tồn tại"}
+        self.selected_threads_account = account_id
+        set_setting("threads_selected_account", account_id)
+        return {"success": True, "message": "Đã chọn tài khoản Threads"}
 
     def _on_x_worker_event(self, event_type, data):
         if event_type == "x_status":
@@ -273,15 +319,16 @@ class DesktopAPI:
     # ==================== THREADS API ====================
     def open_threads_login_browser(self):
         """Mở cửa sổ Chrome thật với User Data riêng biệt cho Threads để đăng nhập"""
-        if self.threads_worker.is_running:
-            self.threads_worker.stop()
-        engine = ThreadsEngine(headless=False)
+        if self.threads_worker.is_running or self.threads_worker.scan_running:
+            return {"success": False, "message": "Dừng tài khoản Threads này trước khi mở đăng nhập"}
+        engine = ThreadsEngine(headless=False, account_id=self.selected_threads_account)
         engine.open_for_login()
-        self.threads_live_status = "Đang mở trình duyệt Chrome đăng nhập Threads..."
-        return True
+        self.threads_status_by_account[self.selected_threads_account] = "Đang mở trình duyệt Chrome đăng nhập Threads..."
+        return {"success": True, "message": "Đã mở trình duyệt đăng nhập tài khoản đã chọn"}
 
     def check_threads_login_status(self):
-        engine = ThreadsEngine(headless=True)
+        account_id = self.selected_threads_account
+        engine = ThreadsEngine(headless=True, account_id=account_id)
         try:
             is_logged = engine.check_is_logged_in()
         except Exception:
@@ -289,8 +336,8 @@ class DesktopAPI:
         finally:
             engine.close()
         if is_logged:
-            clear_checkpoint_hold("threads")
-            self.threads_live_status = "Đã xác nhận phiên Threads. Có thể tiếp tục."
+            clear_checkpoint_hold(threads_account_key(account_id))
+            self.threads_status_by_account[account_id] = "Đã xác nhận phiên Threads. Có thể tiếp tục."
         return {"is_logged_in": is_logged}
 
     def scan_threads_test(self):
@@ -308,11 +355,28 @@ class DesktopAPI:
         message = "Đã bật quét và tạo đề xuất Threads" if get_setting("review_required", "1") == "1" else "Đã bật tự bình luận Threads"
         return {"success": bool(started), "message": message if started else "Threads chưa thể bắt đầu; xem trạng thái chi tiết"}
 
+    def start_all_threads_auto(self):
+        if self.threads_publish_running or self.hot_publish_running or self.composer_check_running:
+            return {"success": False, "message": "Đang có tác vụ đăng bài hoặc kiểm tra khung soạn"}
+        started = []
+        for account in list_threads_accounts():
+            if account["enabled"] and self._ensure_threads_worker(account["id"]).start_auto():
+                started.append(account["label"])
+        return {"success": bool(started), "message": f"Đã khởi động {len(started)} tài khoản Threads" if started else "Không có tài khoản nào sẵn sàng"}
+
+    def stop_all_threads_auto(self):
+        for worker in self.threads_workers.values():
+            if worker.is_running:
+                worker.stop()
+        return {"success": True, "message": "Đang dừng các tài khoản Threads"}
+
     def publish_threads_from_flexphim(self):
+        if self.selected_threads_account != "default":
+            return {"success": False, "message": "Đăng phim tự động hiện chỉ dùng tài khoản Threads mặc định"}
         with self.threads_publish_lock:
             if self.threads_publish_running or self.hot_publish_running or self.composer_check_running or self.threads_worker.is_running or self.threads_worker.scan_running:
                 return {"success": False, "message": "Threads đang có tác vụ khác chạy"}
-            if get_checkpoint_hold("threads"):
+            if get_checkpoint_hold(threads_account_key(self.selected_threads_account)):
                 return {"success": False, "message": "Threads đang tạm dừng để xác minh đăng nhập"}
             if not get_setting("gemini_api_key", "").strip():
                 return {"success": False, "message": "Cần Gemini API key để viết caption"}
@@ -336,15 +400,18 @@ class DesktopAPI:
         return True
 
     def get_threads_state(self):
-        logs = get_recent_threads_logs(limit=40)
-        if self.threads_worker.last_scanned_posts:
-            logs = self.threads_worker.last_scanned_posts + logs
-        today_count = self._today_count("threads_comment_logs")
-        hold = get_checkpoint_hold("threads")
+        account_id = self.selected_threads_account
+        worker = self._ensure_threads_worker(account_id)
+        logs = get_recent_threads_logs(limit=40, account_id=account_id)
+        if worker.last_scanned_posts:
+            logs = worker.last_scanned_posts + logs
+        today = datetime.now().date()
+        today_count = count_sent_comments("threads_comment_logs", str(today), str(today + timedelta(days=1)), account_id)
+        hold = get_checkpoint_hold(threads_account_key(account_id))
         return {
-            "is_auto_running": self.threads_worker.is_running,
-            "scan_running": self.threads_worker.scan_running,
-            "live_status": f"Tạm dừng Threads: {hold['reason']}. Đăng nhập rồi bấm Kiểm tra đăng nhập." if hold else self.threads_live_status,
+            "is_auto_running": worker.is_running,
+            "scan_running": worker.scan_running,
+            "live_status": f"Tạm dừng Threads: {hold['reason']}. Đăng nhập rồi bấm Kiểm tra đăng nhập." if hold else self.threads_status_by_account.get(account_id, self.threads_live_status),
             "checkpoint_hold": hold,
             "publish_running": self.threads_publish_running,
             "publish_status": self.threads_publish_status,
@@ -354,7 +421,7 @@ class DesktopAPI:
             "hot_published_posts": recent_hot_posts(40),
             "composer_check_running": self.composer_check_running,
             "composer_check_status": self.composer_check_status,
-            "countdown": self.threads_countdown_text,
+            "countdown": self.threads_countdown_by_account.get(account_id, ""),
             "logs": logs,
             "today_count": today_count
         }
@@ -366,7 +433,7 @@ class DesktopAPI:
         with self.hot_publish_lock:
             if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
                 return {"success": False, "message": "Đang có lượt đăng phim khác"}
-            running = {"facebook": self.worker, "threads": self.threads_worker, "x": self.x_worker}
+            running = {"facebook": self.worker, "threads": self._ensure_threads_worker("default"), "x": self.x_worker}
             if any(running[platform].is_running or getattr(running[platform], "scan_running", False) for platform in selected):
                 return {"success": False, "message": "Hãy dừng bot bình luận trên các nền tảng đã chọn"}
             if not get_setting("gemini_api_key", "").strip():
@@ -399,7 +466,7 @@ class DesktopAPI:
         with self.hot_publish_lock:
             if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
                 return {"success": False, "message": "Đang có lượt đăng phim khác"}
-            workers = {"facebook": self.worker, "threads": self.threads_worker, "x": self.x_worker}
+            workers = {"facebook": self.worker, "threads": self._ensure_threads_worker("default"), "x": self.x_worker}
             if any(workers[platform].is_running or getattr(workers[platform], "scan_running", False) for platform in pending):
                 return {"success": False, "message": "Hãy dừng bot bình luận ở nền tảng cần tiếp tục"}
             self.hot_publish_running = True
@@ -429,7 +496,7 @@ class DesktopAPI:
         with self.hot_publish_lock:
             if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
                 return {"success": False, "message": "Đang có tác vụ đăng hoặc kiểm tra khác"}
-            workers = {"facebook": self.worker, "threads": self.threads_worker, "x": self.x_worker}
+            workers = {"facebook": self.worker, "threads": self._ensure_threads_worker("default"), "x": self.x_worker}
             if any(workers[platform].is_running or getattr(workers[platform], "scan_running", False) for platform in selected):
                 return {"success": False, "message": "Hãy dừng bot bình luận ở nền tảng cần kiểm tra"}
             self.composer_check_running = True
@@ -473,11 +540,12 @@ class DesktopAPI:
         return {"success": True, "message": "Đã bắt đầu kiểm tra ảnh bình luận; không gửi"}
 
     def send_threads_manual_comment(self, post_url, comment_text):
+        account_id = self.selected_threads_account
         error = self._manual_comment_error("threads", "threads_comment_logs", "threads_daily_limit", post_url, comment_text)
         if error:
             return {"success": False, "message": error}
         image_path = selected_comment_image()
-        engine = ThreadsEngine(headless=False)
+        engine = ThreadsEngine(headless=False, account_id=account_id)
         try:
             success, msg = engine.comment_on_thread(post_url, comment_text, image_path=image_path)
         except Exception as exc:
@@ -485,11 +553,11 @@ class DesktopAPI:
         finally:
             engine.close()
         if is_checkpoint_message(msg):
-            set_checkpoint_hold("threads", msg)
+            set_checkpoint_hold(threads_account_key(account_id), msg)
         if success:
-            log_threads_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", status="Đã gửi")
+            log_threads_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", status="Đã gửi", account_id=account_id)
             if get_setting("telegram_alerts_enabled", "1") == "1" or get_setting("threads_telegram_alerts_enabled", "1") == "1":
-                today_count = self.threads_worker.count_today_comments()
+                today_count = self._ensure_threads_worker(account_id).count_today_comments()
                 daily_limit = int(get_setting("threads_daily_limit", "30"))
                 TelegramNotifier.notify_threads_comment(
                     post_url=post_url,
@@ -502,7 +570,7 @@ class DesktopAPI:
                     daily_limit=daily_limit
                 )
         elif "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower():
-            log_threads_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", status="Cần kiểm tra", error=msg)
+            log_threads_comment(post_url, "Bình luận thủ công", comment_text or "[Ảnh bình luận]", status="Cần kiểm tra", error=msg, account_id=account_id)
         return {"success": success, "message": msg}
 
     def test_threads_telegram(self):
@@ -643,7 +711,8 @@ class DesktopAPI:
             return "Đang kiểm tra khung soạn; hãy đợi hoàn tất"
         if self.hot_publish_running:
             return "Đang đăng phim hot; hãy đợi tác vụ hoàn tất"
-        if get_checkpoint_hold(platform):
+        hold_key = threads_account_key(self.selected_threads_account) if platform == "threads" else platform
+        if get_checkpoint_hold(hold_key):
             return "Tài khoản đang tạm dừng để xác minh. Đăng nhập rồi bấm Kiểm tra đăng nhập."
         if platform == "threads" and self.threads_publish_running:
             return "Đang đăng một bài Threads; hãy đợi hoàn tất"
@@ -666,10 +735,10 @@ class DesktopAPI:
         if not comment_text.strip() and not image_path:
             return "Cần nhập nội dung hoặc tải ảnh bình luận"
         if comment_text.strip():
-            error = comment_quality_error(comment_text, recent_sent_comments(table))
+            error = comment_quality_error(comment_text, recent_sent_comments(table, account_id=self.selected_threads_account if platform == "threads" else None))
             if error:
                 return error
-        if self._today_count(table) >= int(get_setting(limit_key, "25")):
+        if (self.threads_worker.count_today_comments() if platform == "threads" else self._today_count(table)) >= int(get_setting(limit_key, "5")):
             return "Đã đạt giới hạn bình luận trong ngày"
         if platform == "x":
             hourly_limit = int(get_setting("x_hourly_limit", "15"))
@@ -715,20 +784,22 @@ class DesktopAPI:
             if not row or row["status"] != "Chờ duyệt":
                 return {"success": False, "message": "Đề xuất không còn chờ duyệt"}
             platform = row["platform"]
+            account_id = row.get("account_id", "default") if platform == "threads" else "default"
             if self.hot_publish_running or self.composer_check_running or (platform == "threads" and self.threads_publish_running):
                 return {"success": False, "message": "Đang có tác vụ khác dùng phiên đăng nhập; hãy đợi hoàn tất"}
             if platform == "facebook" and self.login_browser:
                 return {"success": False, "message": "Đóng cửa sổ đăng nhập Facebook trước khi duyệt gửi"}
             table, limit_key, worker = {
                 "facebook": ("comment_logs", "daily_limit", self.worker),
-                "threads": ("threads_comment_logs", "threads_daily_limit", self.threads_worker),
+                "threads": ("threads_comment_logs", "threads_daily_limit", self._ensure_threads_worker(account_id)),
                 "x": ("x_comment_logs", "x_daily_limit", self.x_worker),
             }[platform]
             if worker.is_running or getattr(worker, "scan_running", False):
                 return {"success": False, "message": "Dừng lượt quét cùng nền tảng trước khi duyệt gửi"}
-            if get_checkpoint_hold(platform):
+            if get_checkpoint_hold(threads_account_key(account_id) if platform == "threads" else platform):
                 return {"success": False, "message": "Tài khoản đang tạm dừng để xác minh"}
-            if self._today_count(table) >= int(get_setting(limit_key, "5")):
+            today_count = worker.count_today_comments() if platform == "threads" else self._today_count(table)
+            if today_count >= int(get_setting(limit_key, "5")):
                 return {"success": False, "message": "Đã đạt giới hạn gửi trong ngày"}
             if platform == "x":
                 hourly_limit = int(get_setting("x_hourly_limit", "3"))
@@ -736,7 +807,7 @@ class DesktopAPI:
                     return {"success": False, "message": "Đã đạt giới hạn gửi X trong 60 phút"}
             if not valid_post_url(row["post_url"], platform):
                 return {"success": False, "message": "URL bài gốc không hợp lệ"}
-            quality = comment_quality_error(row["comment_content"], recent_sent_comments(table))
+            quality = comment_quality_error(row["comment_content"], recent_sent_comments(table, account_id=account_id if platform == "threads" else None))
             if quality:
                 return {"success": False, "message": quality}
             if platform == "facebook" and row["page_name"] != get_selected_fanpage():
@@ -757,7 +828,7 @@ class DesktopAPI:
                     switched, msg = engine.switch_to_fanpage(row["page_name"])
                     success, msg = engine.comment_on_post(row["post_url"], row["comment_content"], image_path=image_path) if switched else (False, msg)
                 elif platform == "threads":
-                    engine = ThreadsEngine(headless=False)
+                    engine = ThreadsEngine(headless=False, account_id=account_id)
                     success, msg = engine.comment_on_thread(row["post_url"], row["comment_content"], image_path=image_path)
                 else:
                     engine = XEngine(headless=False)
@@ -769,14 +840,14 @@ class DesktopAPI:
                     engine.close()
 
             if is_checkpoint_message(msg):
-                set_checkpoint_hold(platform, msg)
+                set_checkpoint_hold(threads_account_key(account_id) if platform == "threads" else platform, msg)
             uncertain = "chưa xác nhận" in msg.lower() or "không xác nhận" in msg.lower()
             status = "Đã gửi" if success else ("Cần kiểm tra" if uncertain or is_checkpoint_message(msg) else "Lỗi")
             if platform == "facebook":
                 log_comment(row["post_url"], row["post_snippet"], row["comment_content"],
                             row["page_name"], status, msg)
             elif platform == "threads":
-                log_threads_comment(row["post_url"], row["post_snippet"], row["comment_content"], status=status, error=msg)
+                log_threads_comment(row["post_url"], row["post_snippet"], row["comment_content"], status=status, error=msg, account_id=account_id)
             else:
                 log_x_comment(row["post_url"], row["post_snippet"], row["comment_content"], status=status, error=msg)
             finish_approval(queue_id, status, msg)

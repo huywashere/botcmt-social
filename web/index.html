@@ -87,6 +87,8 @@
       outline-offset: 2px;
     }
     .animate-pulse { animation: none !important; }
+    .ui-icon { width: 1em; height: 1em; display: inline-block; flex: none; vertical-align: -0.13em; margin-right: 0.25em; }
+    button .ui-icon, .nav-btn .ui-icon { width: 15px; height: 15px; }
     #toast { background: #243140 !important; box-shadow: 0 8px 24px #0005 !important; }
   </style>
 </head>
@@ -144,9 +146,6 @@
 
           <button onclick="switchTab('threads')" id="nav-threads" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white hover:bg-dark-hover transition">
             <div class="flex items-center space-x-3">
-              <svg class="w-4 h-4 text-pink-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 2C6.477 2 2 6.477 2 12c0 4.991 3.657 9.128 8.438 9.878v-6.987h-2.54V12h2.54V9.797c0-2.506 1.492-3.89 3.777-3.89 1.094 0 2.238.195 2.238.195v2.46h-1.26c-1.243 0-1.63.771-1.63 1.562V12h2.773l-.443 2.891h-2.33v6.988C18.343 21.128 22 16.991 22 12c0-5.523-4.477-10-10-10z"/>
-              </svg>
               <span class="font-semibold text-slate-200">🧵 Threads Bot</span>
             </div>
             <span id="sidebarThreadsRunningBadge" class="hidden text-[10px] px-1.5 py-0.5 rounded-full bg-pink-950 text-pink-300 border border-pink-800 font-bold animate-pulse">Chạy</span>
@@ -157,7 +156,7 @@
               <svg class="w-4 h-4 text-sky-400" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
               </svg>
-              <span class="font-semibold text-slate-200">𝕏 X (Twitter) Bot</span>
+              <span class="font-semibold text-slate-200">X (Twitter) Bot</span>
             </div>
             <span id="sidebarXRunningBadge" class="hidden text-[10px] px-1.5 py-0.5 rounded-full bg-sky-950 text-sky-300 border border-sky-800 font-bold animate-pulse">Chạy</span>
           </button>
@@ -390,6 +389,17 @@
           </div>
         </div>
 
+        <div class="bg-dark-card border border-dark-border rounded-xl p-3 flex flex-wrap items-center gap-2 text-xs">
+          <label for="threadsAccountSelect" class="text-slate-300 font-semibold">Tài khoản Threads</label>
+          <select id="threadsAccountSelect" onchange="selectThreadsAccount(this.value)" class="bg-dark-input border border-dark-border rounded-md px-2 py-1.5 text-slate-200 min-w-[150px]"></select>
+          <input id="threadsAccountName" type="text" maxlength="50" placeholder="Tên tài khoản mới" class="bg-dark-input border border-dark-border rounded-md px-2 py-1.5 text-slate-200 w-40">
+          <button onclick="addThreadsAccount()" class="px-3 py-1.5 bg-[#284258] text-slate-100 rounded-md">Thêm tài khoản</button>
+          <button onclick="startAllThreadsAccounts()" class="px-3 py-1.5 bg-[#375a49] text-slate-100 rounded-md">Chạy tất cả</button>
+          <button onclick="stopAllThreadsAccounts()" class="px-3 py-1.5 bg-[#4c3339] text-slate-100 rounded-md">Dừng tất cả</button>
+          <span class="text-slate-400">Mỗi tài khoản dùng profile riêng. Đóng Chrome đăng nhập trước khi kiểm tra hoặc quét.</span>
+          <div id="threadsAccountsStatus" class="w-full flex flex-wrap gap-2"></div>
+        </div>
+
         <!-- Controls Row -->
         <div class="bg-dark-card border border-dark-border rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div class="flex flex-wrap items-center gap-3 flex-1">
@@ -449,7 +459,7 @@
           <div class="flex flex-wrap items-center gap-3">
             <strong class="text-white">Đăng phim hot từ FlexPhim</strong>
             <label class="flex items-center gap-1.5"><input id="hotPostFacebook" type="checkbox" checked> Facebook Page</label>
-            <label class="flex items-center gap-1.5"><input id="hotPostThreads" type="checkbox" checked> Threads</label>
+            <label class="flex items-center gap-1.5"><input id="hotPostThreads" type="checkbox" checked> Threads mặc định</label>
             <label class="flex items-center gap-1.5"><input id="hotPostX" type="checkbox" checked> X</label>
             <button id="btnHotFilmPublish" onclick="publishHotFilmOnce()" class="px-3 py-1.5 bg-[#274054] hover:bg-[#35566f] text-white rounded-md font-semibold">Chọn phim hot & đăng 1 lượt</button>
             <button id="btnComposerCheck" onclick="checkSelectedComposers()" class="px-3 py-1.5 bg-[#22222d] border border-dark-border text-slate-200 rounded-md font-semibold">Kiểm tra khung soạn, không đăng</button>
@@ -614,8 +624,8 @@
             <div class="flex items-center space-x-1.5 whitespace-nowrap" title="Chế độ tiếp cận">
               <span class="text-slate-400">Mục tiêu:</span>
               <select id="selectXTargetMode" onchange="updateXTargetMode(this.value)" class="bg-dark-input border border-emerald-500/50 rounded-lg px-2 py-1.5 text-emerald-300 font-semibold focus:outline-none focus:border-emerald-500">
-                <option value="viral" selected>🔥 Đón Trend Nhiều View (Mọi chủ đề)</option>
-                <option value="movie_only">🎬 Chỉ bài Phim ảnh</option>
+                  <option value="viral" selected>Đón trend nhiều view (mọi chủ đề)</option>
+                  <option value="movie_only">Chỉ bài phim ảnh</option>
               </select>
             </div>
 
@@ -623,8 +633,8 @@
             <div class="flex items-center space-x-1.5 whitespace-nowrap" title="Nguồn bài viết trên X">
               <span class="text-slate-400">Nguồn:</span>
               <select id="selectXSearchType" onchange="updateXSearchType(this.value)" class="bg-dark-input border border-sky-500/50 rounded-lg px-2 py-1.5 text-sky-300 font-semibold focus:outline-none focus:border-sky-500">
-                <option value="top" selected>🌟 Top Thịnh Hành (Nhiều view)</option>
-                <option value="live">⏱️ Mới nhất (Vừa đăng)</option>
+                  <option value="top" selected>Top thịnh hành (nhiều view)</option>
+                  <option value="live">Mới nhất (vừa đăng)</option>
               </select>
             </div>
 
@@ -1234,6 +1244,7 @@
     Thông báo
   </div>
 
+  <script src="js/icons.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

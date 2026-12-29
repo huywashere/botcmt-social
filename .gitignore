@@ -10,6 +10,8 @@ cookies.json
 # SQLite Database & Caches
 *.db
 *.db.dpapi
+bot_startup_error.log
+threads_profiles/
 bot_database.db
 threads_post_images/
 social_post_images/

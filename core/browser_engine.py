@@ -379,7 +379,10 @@ class BrowserEngine:
                 if len(posts) >= max_posts:
                     break
         except Exception as e:
-            print("Lỗi khi quét Newsfeed:", str(e))
+            try:
+                print("Lỗi khi quét Newsfeed:", str(e))
+            except UnicodeEncodeError:
+                pass
             raise
 
         return posts
