@@ -201,8 +201,24 @@ def init_db():
     if "batch_id" not in hot_columns:
         cursor.execute("ALTER TABLE hot_film_posts ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''")
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS auto_hot_post_runs (
+        run_date TEXT PRIMARY KEY,
+        platforms TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Đang chạy',
+        batch_id TEXT NOT NULL DEFAULT '',
+        message TEXT NOT NULL DEFAULT '',
+        started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        finished_at TIMESTAMP
+    )
+    """)
+
     # Pre-populate default settings (Tối ưu chuyên sâu cho chủ đề Phim ảnh & Anti-ban)
     default_settings = {
+        "auto_hot_post_enabled": "0",
+        "auto_hot_post_time": "19:00",
+        "auto_hot_post_platforms": "facebook,threads,x",
+        "auto_hot_post_next_date": "",
         "gemini_api_key": "",
         "scan_interval": "10",      # Thời gian nghỉ tối thiểu giữa các lượt quét
         "feed_source": "for_you",    # for_you, groups, custom_urls
@@ -548,7 +564,7 @@ def recent_threads_posts(limit=20):
 
 
 def hot_posted_urls(platforms):
-    platforms = tuple(platform for platform in platforms if platform in {"facebook", "threads", "x"})
+    platforms = tuple(platform for platform in platforms if valid_hot_platform(platform))
     if not platforms:
         return set()
     conn = get_db()
@@ -558,6 +574,54 @@ def hot_posted_urls(platforms):
             f"SELECT DISTINCT film_url FROM hot_film_posts WHERE platform IN ({placeholders})", platforms,
         ).fetchall()
         return {row["film_url"] for row in rows}
+    finally:
+        conn.close()
+
+
+def claim_auto_hot_post_run(run_date, platforms):
+    """Reserve a local calendar day before any publishing attempt."""
+    conn = get_db()
+    try:
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO auto_hot_post_runs (run_date, platforms) VALUES (?, ?)",
+            (run_date, ",".join(platforms)),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+
+
+def finish_auto_hot_post_run(run_date, status, message, batch_id=""):
+    conn = get_db()
+    try:
+        conn.execute(
+            "UPDATE auto_hot_post_runs SET status = ?, message = ?, batch_id = ?, "
+            "finished_at = CURRENT_TIMESTAMP WHERE run_date = ?",
+            (status, message, batch_id, run_date),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def recent_auto_hot_post_runs(limit=7):
+    conn = get_db()
+    try:
+        return [dict(row) for row in conn.execute(
+            "SELECT run_date, platforms, status, message, batch_id, started_at, finished_at "
+            "FROM auto_hot_post_runs ORDER BY run_date DESC LIMIT ?", (limit,),
+        ).fetchall()]
+    finally:
+        conn.close()
+
+
+def has_unresolved_hot_batch():
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM hot_film_posts WHERE batch_id != '' AND status != 'Đã đăng' LIMIT 1"
+        ).fetchone() is not None
     finally:
         conn.close()
 
@@ -577,10 +641,19 @@ def reserve_hot_post(platform, film_url, film_title, caption, image_path, mobile
         conn.close()
 
 
+def valid_hot_platform(platform):
+    if platform in {"facebook", "threads", "x"}:
+        return True
+    if isinstance(platform, str) and platform.startswith("threads:"):
+        account_id = platform.split(":", 1)[1]
+        return account_id != "default" and threads_account(account_id) is not None
+    return False
+
+
 def reserve_hot_batch(platforms, film, caption):
     """Create every planned platform row together before any publish click."""
     platforms = tuple(dict.fromkeys(platforms))
-    if not platforms or any(p not in {"facebook", "threads", "x"} for p in platforms):
+    if not platforms or any(not valid_hot_platform(p) for p in platforms):
         raise ValueError("Invalid platforms")
     batch_id = uuid.uuid4().hex
     conn = get_db()
@@ -629,7 +702,7 @@ def mark_hot_post_sending(batch_id, platform):
 
 
 def review_hot_post(batch_id, platform, was_sent):
-    if platform not in {"facebook", "threads", "x"}:
+    if not valid_hot_platform(platform):
         return False
     conn = get_db()
     try:
@@ -657,7 +730,7 @@ def clear_hot_batch_images(batch_id):
 
 
 def finish_hot_post(platform, film_url, status, post_url="", error=""):
-    if platform not in {"facebook", "threads", "x"} or status not in {"Đã đăng", "Cần kiểm tra", "Lỗi"}:
+    if not valid_hot_platform(platform) or status not in {"Đã đăng", "Cần kiểm tra", "Lỗi"}:
         raise ValueError("Invalid publish state")
     conn = get_db()
     try:

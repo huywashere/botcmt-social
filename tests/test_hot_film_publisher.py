@@ -6,7 +6,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from core import db
-from core.hot_film_publisher import publish_hot_film, resume_hot_film, resolve_hot_film_platform, _save_webp
+from core.hot_film_publisher import publish_hot_film, resume_hot_film, resolve_hot_film_platform, _save_webp, _engine
 
 
 class HotFilmPublisherTests(unittest.TestCase):
@@ -66,6 +66,35 @@ class HotFilmPublisherTests(unittest.TestCase):
             publish_hot_film(["threads", "x"])
             self.assertEqual(FakeEngine.calls, ["threads", "x"])
             self.assertEqual(cleanup.call_count, 2)
+
+    def test_selected_threads_accounts_get_separate_confirmed_rows(self):
+        other_id = db.add_threads_account("Tài khoản thứ hai")
+        second = "threads:" + other_id
+        with patch("core.hot_film_publisher.ThreadsEngine") as engine_class:
+            _engine(second)
+            engine_class.assert_called_once_with(headless=True, account_id=other_id)
+        film = {"url": "https://flexphim.top/film/multi-account", "title": "Multi Account",
+                "description": "A long movie description", "image_path": "pc.webp", "mobile_image_path": "mobile.webp"}
+
+        class FakeEngine:
+            calls = []
+            def __init__(self, platform):
+                self.platform = platform
+            def publish_post(self, caption, paths):
+                self.__class__.calls.append(self.platform)
+                return True, "Đã xác nhận", "https://example.test/" + self.platform
+            def close(self):
+                pass
+
+        with patch("core.hot_film_publisher._preflight", return_value=""), patch(
+            "core.hot_film_publisher.select_hot_film", return_value=film
+        ), patch("core.hot_film_publisher._caption", return_value="Caption"), patch(
+            "core.hot_film_publisher._engine", side_effect=lambda platform: FakeEngine(platform)
+        ), patch("core.hot_film_publisher.remove_generated_images", return_value=[]):
+            result = publish_hot_film(["threads", second])
+        self.assertTrue(result["success"])
+        self.assertEqual(FakeEngine.calls, ["threads", second])
+        self.assertEqual({row["platform"] for row in db.hot_batch_rows(result["batch_id"])}, {"threads", second})
 
     def test_checkpoint_stops_remaining_platforms(self):
         film = {"url": "https://flexphim.top/film/hot-film", "title": "Hot Film", "description": "A long movie description", "image_path": "pc.png", "mobile_image_path": "mobile.png", "views": 50}

@@ -14,6 +14,7 @@ from core.db import (
     get_checkpoint_hold, get_fanpages, get_selected_fanpage, hot_posted_urls,
     recent_threads_posts, reserve_hot_batch, hot_batch_rows, mark_hot_post_sending,
     finish_hot_post, review_hot_post, clear_hot_batch_images, set_checkpoint_hold,
+    valid_hot_platform, threads_account_key,
 )
 from core.guardrails import is_checkpoint_message
 from core.publish_images import remove_generated_images
@@ -37,7 +38,7 @@ def _save_webp(screenshot, path):
 def select_hot_film(platforms):
     """Use the same seven-day top-viewed ranking as FlexPhim's homepage."""
     posted = hot_posted_urls(platforms)
-    if "threads" in platforms:
+    if any(platform == "threads" or platform.startswith("threads:") for platform in platforms):
         posted.update(item["film_url"] for item in recent_threads_posts(1000))
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -149,14 +150,20 @@ def _facebook_page():
 
 
 def _engine(platform):
+    if platform.startswith("threads:"):
+        return ThreadsEngine(headless=True, account_id=platform.split(":", 1)[1])
     return {"facebook": BrowserEngine, "threads": ThreadsEngine, "x": XEngine}[platform](headless=True)
+
+
+def _hold_key(platform):
+    return threads_account_key(platform.split(":", 1)[1]) if platform.startswith("threads:") else platform
 
 
 def _preflight(platform):
     engine = _engine(platform)
     try:
         if not engine.check_is_logged_in():
-            set_checkpoint_hold(platform, "Phiên đăng nhập không hợp lệ hoặc cần xác minh thủ công")
+            set_checkpoint_hold(_hold_key(platform), "Phiên đăng nhập không hợp lệ hoặc cần xác minh thủ công")
             return f"{platform}: cần đăng nhập hoặc xác minh thủ công"
         if platform == "facebook":
             page = _facebook_page()
@@ -195,7 +202,7 @@ def _publish_batch(batch_id):
         platform = row["platform"]
         if row["status"] != "Chưa gửi":
             continue
-        if get_checkpoint_hold(platform):
+        if get_checkpoint_hold(_hold_key(platform)):
             results[platform] = {"success": False, "status": "Chưa gửi", "message": "Đã tạm dừng để xác minh"}
             break
         if not mark_hot_post_sending(batch_id, platform):
@@ -211,7 +218,7 @@ def _publish_batch(batch_id):
             else:
                 success, message, post_url = engine.publish_post(caption, images)
             if is_checkpoint_message(message):
-                set_checkpoint_hold(platform, message)
+                set_checkpoint_hold(_hold_key(platform), message)
             status = "Đã đăng" if success else ("Cần kiểm tra" if "chưa xác nhận" in message.casefold() else "Lỗi")
             finish_hot_post(platform, film_url, status, post_url, message)
             results[platform] = {"success": success, "status": status, "message": message, "post_url": post_url}
@@ -220,7 +227,7 @@ def _publish_batch(batch_id):
         except Exception as exc:
             message = str(exc)
             if is_checkpoint_message(message):
-                set_checkpoint_hold(platform, message)
+                set_checkpoint_hold(_hold_key(platform), message)
             finish_hot_post(platform, film_url, "Cần kiểm tra", error=message)
             results[platform] = {"success": False, "status": "Cần kiểm tra", "message": "Chưa xác nhận kết quả; kiểm tra thủ công"}
             break
@@ -238,9 +245,9 @@ def _publish_batch(batch_id):
 def publish_hot_film(platforms):
     """Preflight every selected account, then post once per platform with no retries."""
     platforms = tuple(dict.fromkeys(platforms))
-    if not platforms or any(platform not in PLATFORMS for platform in platforms):
+    if not platforms or any(not valid_hot_platform(platform) for platform in platforms):
         return {"success": False, "message": "Chọn ít nhất một nền tảng hợp lệ"}
-    held = [platform for platform in platforms if get_checkpoint_hold(platform)]
+    held = [platform for platform in platforms if get_checkpoint_hold(_hold_key(platform))]
     if held:
         return {"success": False, "message": "Đang tạm dừng để xác minh: " + ", ".join(held)}
     for platform in platforms:

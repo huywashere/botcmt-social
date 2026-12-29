@@ -82,7 +82,7 @@ c:\bot-cmt fb\
 
 ### Đăng một bài Threads từ FlexPhim
 
-- Tab Threads cho phép thêm nhiều tài khoản. Chọn một tài khoản rồi bấm **Đăng nhập Threads**; mỗi tài khoản có profile trình duyệt, giới hạn ngày, thời gian nghỉ quét và trạng thái xác minh riêng. Bấm **Chạy tất cả** để chạy các worker đồng thời; mặc định worker chỉ tạo đề xuất chờ duyệt. Đóng cửa sổ Chrome đăng nhập của tài khoản đó trước khi quét. Chức năng đăng phim tự động dùng tài khoản Threads mặc định.
+- Tab Threads cho phép thêm nhiều tài khoản. Chọn một tài khoản rồi bấm **Đăng nhập Threads**; mỗi tài khoản có profile trình duyệt, giới hạn ngày, thời gian nghỉ quét và trạng thái xác minh riêng. Bấm **Chạy tất cả** để chạy các worker đồng thời; mặc định worker chỉ tạo đề xuất chờ duyệt. Đóng cửa sổ Chrome đăng nhập của tài khoản đó trước khi quét. Nút đăng một bài Threads riêng dùng tài khoản mặc định; lịch đăng phim hot cho phép chọn nhiều tài khoản.
 - Đăng nhập Threads, đóng cửa sổ Chrome đăng nhập và bấm **Kiểm tra đăng nhập**.
 - Trong tab Threads, bấm **Tạo & đăng 1 bài phim**. Mỗi lần bấm chỉ xử lý một phim; không tự đăng theo lịch.
 - Bot đọc danh sách phim công khai của FlexPhim, lấy mô tả và một ảnh cảnh phim trên trang, tạo caption bám mô tả rồi đăng bằng tài khoản Threads đang đăng nhập.
@@ -90,12 +90,17 @@ c:\bot-cmt fb\
 
 ### Đăng phim đang hot lên Facebook Page, Threads và X
 
-- Trong tab Threads, chọn các nền tảng rồi bấm **Chọn phim hot & đăng 1 lượt**. Không có lịch chạy tự động cho chức năng này.
+- Trong tab Threads, chọn các nền tảng rồi bấm **Chọn phim hot & đăng 1 lượt** để đăng một lần. Hoặc chọn giờ, tích các tài khoản Threads cần đăng rồi bấm **Bật lịch tự đăng**. Lịch mặc định tắt, tối đa một phim mỗi ngày và tiếp tục sau khi mở lại ứng dụng nếu đã được bật. Nút **Dừng lịch** ngừng các lượt tiếp theo; lượt đang xử lý sẽ hoàn tất hoặc dừng ở trạng thái cần kiểm tra.
+- Mỗi tài khoản Threads phải được thêm và đăng nhập riêng trong tab Threads. Lịch ghi kết quả riêng cho từng tài khoản đã chọn, xử lý lần lượt và không tự gửi lại bài chưa xác nhận. Nếu ứng dụng bị ngắt giữa lúc đăng, lịch dừng để kiểm tra thủ công.
 - Bot kiểm tra trước mọi phiên đăng nhập đã chọn. Với Facebook, cần chọn Fanpage có URL thật trong tab Tài khoản & Page.
 - Nguồn xếp hạng là bảng `top-viewed` của FlexPhim; bot chỉ dùng phim có trang chi tiết và mô tả đủ rõ, chụp giao diện PC và mobile, tự nén hai ảnh sang WebP trong `social_post_images/`, rồi viết caption ngắn từ mô tả đó.
 - Sau khi tất cả nền tảng đã chọn xác nhận đăng thành công, bot tự xóa hai ảnh chụp tạm. Nếu có kết quả cần kiểm tra, bot giữ ảnh để đối chiếu. Nút đăng một bài Threads cũng tự xóa ảnh tạm sau khi đăng thành công.
 - Bấm **Kiểm tra khung soạn, không đăng** để thử hai ảnh WebP trên những nền tảng đã chọn. Nếu một lượt đăng dở dang, từng nền tảng hiện trạng thái riêng: mở trang gốc kiểm tra, chọn **Đã đăng** hoặc **Chưa đăng**, sau đó bấm **Tiếp tục phần chưa gửi**. Bot không tự gửi lại lượt chưa xác nhận.
 - Bot ghi kết quả riêng cho từng nền tảng, không tự thử lại nếu chưa xác nhận được bài đã lên. Nếu FlexPhim tạm thời không trả bảng xếp hạng, tác vụ dừng mà không đăng bài.
+
+### Tải ảnh để bình luận
+
+- Ở khung bình luận thủ công của Facebook, Threads hoặc X, chọn **Ảnh bình luận**. Ảnh xem trước và trạng thái xuất hiện ngay dưới nút gửi. Ảnh đã chọn được dùng cho bình luận thủ công và đề xuất bình luận tự động trên cả ba nền tảng. Có thể bỏ ảnh tại cùng vị trí hoặc trong tab Soạn bài & Kịch bản.
 
 ### Trước khi bật tự động
 

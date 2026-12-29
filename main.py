@@ -37,6 +37,7 @@ from core.threads_engine import ThreadsEngine
 from core.threads_worker import ThreadsWorker
 from core.threads_publisher import publish_one_threads_post
 from core.hot_film_publisher import publish_hot_film, resume_hot_film, resolve_hot_film_platform
+from core.auto_hot_post import AutoHotPostScheduler
 from core.comment_image import save_comment_image, selected_comment_image, comment_image_info, clear_comment_image
 from core.composer_probe import check_composers, check_comment_composer
 from core.approval_queue import (pending_approvals, get_approval, claim_approval, finish_approval,
@@ -76,6 +77,7 @@ class DesktopAPI:
         self.x_countdown_text = ""
         self.x_worker = XWorker(ui_callback=self._on_x_worker_event)
         self._approval_lock = threading.Lock()
+        self.auto_hot_post = AutoHotPostScheduler(self._publish_auto_hot_post, self._can_auto_hot_post)
 
     def _on_worker_event(self, event_type, data):
         if event_type == "status":
@@ -419,12 +421,42 @@ class DesktopAPI:
             "hot_publish_running": self.hot_publish_running,
             "hot_publish_status": self.hot_publish_status,
             "hot_published_posts": recent_hot_posts(40),
+            "auto_hot_post": self.auto_hot_post.state(),
             "composer_check_running": self.composer_check_running,
             "composer_check_status": self.composer_check_status,
             "countdown": self.threads_countdown_by_account.get(account_id, ""),
             "logs": logs,
             "today_count": today_count
         }
+
+    def _can_auto_hot_post(self, platforms):
+        if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
+            return False
+        for platform in platforms:
+            worker = (self._ensure_threads_worker(platform.split(":", 1)[1]) if platform.startswith("threads:")
+                      else {"facebook": self.worker, "threads": self._ensure_threads_worker("default"), "x": self.x_worker}[platform])
+            if worker.is_running or getattr(worker, "scan_running", False):
+                return False
+        return True
+
+    def _publish_auto_hot_post(self, platforms):
+        with self.hot_publish_lock:
+            if not self._can_auto_hot_post(platforms):
+                return {"success": False, "message": "Có tác vụ đăng hoặc bình luận khác; lịch đã dừng để kiểm tra"}
+            self.hot_publish_running = True
+            self.hot_publish_status = "Lịch tự đăng: đang chọn phim hot và tạo ảnh..."
+        try:
+            result = publish_hot_film(platforms)
+            self.hot_publish_status = result.get("message", "Đã hoàn tất")
+            return result
+        finally:
+            self.hot_publish_running = False
+
+    def start_auto_hot_posts(self, platforms, time_text):
+        return self.auto_hot_post.start(platforms, time_text)
+
+    def stop_auto_hot_posts(self):
+        return self.auto_hot_post.stop()
 
     def start_hot_film_post(self, platforms):
         selected = tuple(dict.fromkeys(platforms)) if isinstance(platforms, list) else ()
