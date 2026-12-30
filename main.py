@@ -209,24 +209,32 @@ class DesktopAPI:
     def get_fanpages_list(self):
         pages = get_fanpages()
         selected = get_selected_fanpage()
-        return {"pages": pages, "selected": selected}
+        return {"pages": [{**page, "can_post": valid_facebook_page_url(page.get("page_url"))} for page in pages],
+                "selected": selected}
 
     def add_fanpage(self, name, url=""):
         if name and name.strip():
+            if not valid_facebook_page_url(url.strip()):
+                return {"success": False, "message": "Cần URL Fanpage đầy đủ, ví dụ https://www.facebook.com/tenpage hoặc profile.php?id=..."}
             save_fanpage(name.strip(), url.strip(), is_selected=1)
             set_selected_fanpage(name.strip())
             return {"success": True, "name": name.strip()}
         return {"success": False, "message": "Tên Fanpage không được để trống"}
 
     def select_fanpage(self, name):
+        page = next((item for item in get_fanpages() if item["page_name"] == name), None)
+        if not page or not valid_facebook_page_url(page.get("page_url")):
+            return False
         set_selected_fanpage(name)
         return True
 
     def scan_fanpages_from_facebook(self):
         self.live_status = "Đang quét danh sách Fanpage từ tài khoản..."
         b = BrowserEngine(headless=False)
-        pages = b.scan_managed_fanpages()
-        b.close()
+        try:
+            pages = [page for page in b.scan_managed_fanpages() if valid_facebook_page_url(page.get("url"))]
+        finally:
+            b.close()
         for p in pages:
             save_fanpage(p["name"], p["url"])
         if pages:
@@ -276,7 +284,7 @@ class DesktopAPI:
             self.login_browser.close()
             self.login_browser = None
         started = self.worker.start_auto()
-        message = "Đã bật quét và tạo đề xuất Facebook" if get_setting("review_required", "1") == "1" else "Đã bật tự bình luận Facebook"
+        message = "Đã bật quét và tạo đề xuất Facebook" if self.worker.review_required() else "Đã bật tự bình luận Facebook"
         return {"success": bool(started), "message": message if started else "Facebook chưa thể bắt đầu; xem trạng thái chi tiết"}
 
     def stop_auto(self):

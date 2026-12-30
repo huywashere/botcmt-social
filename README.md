@@ -1,6 +1,6 @@
 # Facebook, Threads & X Auto Commenter
 
-Ứng dụng desktop dùng Playwright để quét bài viết và chuẩn bị bình luận cho Facebook, Threads và X. Gemini tạo nội dung theo ngữ cảnh. Chế độ tự động yêu cầu API key Gemini hợp lệ; nếu không tạo được bình luận, bài sẽ bị bỏ qua.
+Ứng dụng desktop dùng Playwright để quét bài viết và chuẩn bị bình luận cho Facebook, Threads và X. Gemini tạo bình luận theo ngữ cảnh; bình luận tự động cần API key hợp lệ. Lịch tự đăng bài dùng caption mẫu và không cần Gemini.
 
 Kết quả gửi chỉ được ghi là **Đã gửi** khi tải lại bài và tìm thấy đúng nội dung bình luận. Nếu chưa xác nhận được, log ghi **Cần kiểm tra** và bot dừng để tránh gửi trùng. Khi gặp trang đăng nhập hoặc xác minh, bot dừng để người dùng xử lý trong trình duyệt; ứng dụng không bảo đảm tránh checkpoint.
 
@@ -78,7 +78,7 @@ c:\bot-cmt fb\
 - Vào tab **Newsfeed**:
   - Chọn tần suất quét (tối thiểu `10 phút`).
   - Bấm **"Quét thử - chưa gửi"** để xem trước AI sinh bình luận thế nào.
-  - Bấm **"Bật tự bình luận"** để hệ thống tự động làm việc theo lịch trình.
+  - Bật **Tự gửi bình luận FB** nếu muốn bot gửi bình luận phù hợp mà không chờ duyệt, rồi bấm **Bật tự bình luận**. Khi tắt công tắc này, bot chỉ đưa bình luận vào hàng chờ duyệt. Bình luận tự động cần khóa Gemini, Fanpage có URL hợp lệ và phiên Facebook đã đăng nhập.
 
 ### Đăng một bài Threads từ FlexPhim
 
@@ -90,6 +90,9 @@ c:\bot-cmt fb\
 
 ### Đăng phim đang hot lên Facebook Page, Threads và X
 
+- Trong tab **Newsfeed**, mở **Tự đăng bài Facebook Page** để xem trước hai ảnh và caption, đăng một bài, hoặc hẹn lịch Facebook. Khi lịch đa nền tảng đã bật, nút bật Facebook thêm Page vào lịch đang chạy; nút dừng chỉ gỡ Facebook khỏi lịch.
+- Page dạng `profile.php` phải có tham số `id`, ví dụ `https://www.facebook.com/profile.php?id=123`; bot giữ tham số này khi quét Page và báo lỗi ngay nếu bạn thêm/chọn URL thiếu ID. Cần đăng nhập lại và xử lý xác minh Facebook thủ công nếu phiên bị giữ.
+- Lịch tự đăng dùng caption mẫu giới thiệu web phim, không cần khóa Gemini; khóa Gemini vẫn cần cho bình luận tự động theo ngữ cảnh.
 - Trong tab Threads, chọn các nền tảng rồi bấm **Chọn phim hot & đăng 1 lượt** để đăng một lần. Hoặc chọn giờ, tích các tài khoản Threads cần đăng rồi bấm **Bật lịch tự đăng**. Lịch mặc định tắt, tối đa một phim mỗi ngày và tiếp tục sau khi mở lại ứng dụng nếu đã được bật. Nút **Dừng lịch** ngừng các lượt tiếp theo; lượt đang xử lý sẽ hoàn tất hoặc dừng ở trạng thái cần kiểm tra.
 - Mỗi tài khoản Threads phải được thêm và đăng nhập riêng trong tab Threads. Lịch ghi kết quả riêng cho từng tài khoản đã chọn, xử lý lần lượt và không tự gửi lại bài chưa xác nhận. Nếu ứng dụng bị ngắt giữa lúc đăng, lịch dừng để kiểm tra thủ công.
 - Bot kiểm tra trước mọi phiên đăng nhập đã chọn. Với Facebook, cần chọn Fanpage có URL thật trong tab Tài khoản & Page.

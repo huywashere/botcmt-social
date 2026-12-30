@@ -8,6 +8,7 @@ let selectedXPost = null;
 let currentXLogs = [];
 let approvalQueueItems = [];
 let reviewRequired = true;
+let facebookReviewRequired = true;
 let threadsAccounts = [];
 
 // Clock update
@@ -40,6 +41,12 @@ async function saveReviewRequired(enabled) {
   await window.pywebview.api.set_setting('review_required', enabled ? '1' : '0');
   reviewRequired = enabled;
   showToast(enabled ? 'Bot sẽ chờ bạn duyệt từng bình luận' : 'Đã cho phép gửi tự động');
+}
+
+async function saveFacebookAutoSend(enabled) {
+  await window.pywebview.api.set_setting('facebook_review_required', enabled ? '0' : '1');
+  facebookReviewRequired = !enabled;
+  showToast(enabled ? 'Facebook sẽ tự gửi bình luận phù hợp khi bạn bật bot' : 'Facebook sẽ đưa bình luận vào hàng chờ duyệt');
 }
 
 async function saveThreadsDailyLimit(value) {
@@ -160,6 +167,8 @@ async function loadConfig() {
       if (document.getElementById('inputThreadsDailyLimit')) document.getElementById('inputThreadsDailyLimit').value = settings.threads_daily_limit || '5';
       reviewRequired = settings.review_required !== '0';
       if (document.getElementById('inputReviewRequired')) document.getElementById('inputReviewRequired').checked = reviewRequired;
+      facebookReviewRequired = (settings.facebook_review_required ?? settings.review_required) !== '0';
+      if (document.getElementById('fbAutoSendComments')) document.getElementById('fbAutoSendComments').checked = !facebookReviewRequired;
       if (document.getElementById('inputSessionDuration')) document.getElementById('inputSessionDuration').value = settings.session_duration_minutes || '0';
       if (document.getElementById('inputActiveStart')) document.getElementById('inputActiveStart').value = settings.active_start || '08:00';
       if (document.getElementById('inputActiveEnd')) document.getElementById('inputActiveEnd').value = settings.active_end || '23:00';
@@ -236,13 +245,18 @@ async function loadFanpages() {
     if (res) {
       const pages = res.pages || [];
       const selected = res.selected || (pages.length > 0 ? pages[0].page_name : "Flex Phim");
+      const activePage = pages.find(page => page.page_name === selected);
+      const readiness = document.getElementById('fbPageReadiness');
+      if (readiness) readiness.textContent = activePage?.can_post
+        ? `Page đang chọn: ${selected} · URL hợp lệ cho đăng bài và bình luận.`
+        : 'Page đang chọn thiếu URL hợp lệ. Vào Tài khoản & Page để quét lại hoặc thêm Page với link đầy đủ.';
 
       // Cập nhật Dropdown chọn tài khoản trên Newsfeed
       const selectAccount = document.getElementById('selectAccount');
       if (selectAccount && pages.length > 0) {
         selectAccount.innerHTML = pages.map(p => `
           <option value="${escapeHtml(p.page_name)}" ${p.page_name === selected ? 'selected' : ''}>
-            ${escapeHtml(p.page_name)} (Đã lưu)
+            ${escapeHtml(p.page_name)} ${p.can_post ? '(Đã lưu)' : '(Thiếu link Page)'}
           </option>
         `).join('');
       }
@@ -268,12 +282,12 @@ async function loadFanpages() {
               </div>
               <div>
                 <p class="text-xs font-semibold text-slate-200">${escapeHtml(p.page_name)}</p>
-                <p class="text-[11px] text-slate-500 truncate max-w-xs">${escapeHtml(p.page_url || 'https://www.facebook.com')}</p>
+                <p class="text-[11px] ${p.can_post ? 'text-slate-500' : 'text-amber-300'} truncate max-w-xs">${escapeHtml(p.can_post ? p.page_url : 'URL Page chưa hợp lệ · thêm lại Page')}</p>
               </div>
             </div>
             <div>
               ${p.page_name === selected ? 
-                '<span class="px-2.5 py-1 text-[11px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800 rounded-full">● Đang đại diện cmt</span>' : 
+                `<span class="px-2.5 py-1 text-[11px] font-semibold ${p.can_post ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-amber-950 text-amber-300 border-amber-800'} rounded-full border">${p.can_post ? '● Page đang chọn' : '● Cần sửa link Page'}</span>` :
                 `<button onclick="selectActiveFanpage('${escapeHtml(p.page_name)}')" class="px-3 py-1 bg-[#252535] hover:bg-[#323245] text-slate-200 rounded text-xs border border-dark-border transition">Chọn trang này</button>`
               }
             </div>
@@ -287,13 +301,15 @@ async function loadFanpages() {
 }
 
 async function selectActiveFanpage(name) {
-  await window.pywebview.api.select_fanpage(name);
+  const selected = await window.pywebview.api.select_fanpage(name);
+  if (!selected) return showToast('Page này thiếu URL hợp lệ; hãy thêm lại với link đầy đủ', true);
   showToast(`Đã chọn Fanpage "${name}" làm đại diện bình luận!`);
   loadFanpages();
 }
 
 async function onAccountDropdownChange(name) {
-  await window.pywebview.api.select_fanpage(name);
+  const selected = await window.pywebview.api.select_fanpage(name);
+  if (!selected) { loadFanpages(); return showToast('Page này thiếu URL hợp lệ; hãy thêm lại với link đầy đủ', true); }
   showToast(`Đã chuyển sang đại diện: ${name}`);
   loadFanpages();
 }
@@ -312,7 +328,8 @@ async function scanFanpagesFromFB() {
 async function addManualFanpage() {
   const name = prompt("Nhập Tên Fanpage của bạn (VD: Flex Phim):");
   if (!name || !name.trim()) return;
-  const url = prompt("Nhập Link Fanpage (Tùy chọn, VD: https://facebook.com/flexphim):") || "";
+  const url = prompt("Nhập link đầy đủ của Fanpage (VD: https://www.facebook.com/tenpage hoặc profile.php?id=123):");
+  if (!url) return;
   const res = await window.pywebview.api.add_fanpage(name.trim(), url.trim());
   if (res && res.success) {
     showToast(`Đã kết nối Fanpage: ${res.name}`);
@@ -706,13 +723,13 @@ async function pollBackendState() {
       if (state.is_auto_running) {
         autoPill.innerText = 'Đã bật';
         autoPill.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800 animate-pulse';
-        btnAutoToggle.innerText = reviewRequired ? 'Đang quét & đề xuất...' : 'Đang tự bình luận...';
+        btnAutoToggle.innerText = facebookReviewRequired ? 'Đang quét & đề xuất...' : 'Đang tự bình luận...';
         btnAutoToggle.classList.add('opacity-75');
         if (sidebarFbBadge) sidebarFbBadge.classList.remove('hidden');
       } else {
         autoPill.innerText = 'Đang dừng';
         autoPill.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700';
-        btnAutoToggle.innerText = reviewRequired ? 'Bật quét & đề xuất' : 'Bật tự bình luận';
+        btnAutoToggle.innerText = facebookReviewRequired ? 'Bật quét & đề xuất' : 'Bật tự bình luận';
         btnAutoToggle.classList.remove('opacity-75');
         if (sidebarFbBadge) sidebarFbBadge.classList.add('hidden');
       }
@@ -977,6 +994,44 @@ async function publishHotFilmOnce() {
   }
 }
 
+async function previewFacebookPost() {
+  const result = await window.pywebview.api.preview_hot_film_post(['facebook']);
+  showToast(result.message || 'Không tạo được bản xem trước Facebook', !result.success);
+  if (!result.success) return;
+  document.getElementById('fbPostPreviewCaption').textContent = result.caption;
+  document.getElementById('fbPostPreviewPc').src = result.pc_image;
+  document.getElementById('fbPostPreviewMobile').src = result.mobile_image;
+  document.getElementById('fbPostPreview').classList.remove('hidden');
+}
+
+async function publishFacebookPostOnce() {
+  const result = await window.pywebview.api.start_hot_film_post(['facebook']);
+  showToast(result.message || 'Không thể bắt đầu đăng Facebook', !result.success);
+  await pollThreadsBackendState();
+}
+
+async function startFacebookPostSchedule() {
+  const state = await window.pywebview.api.get_threads_state();
+  const schedule = state.auto_hot_post || {};
+  const platforms = schedule.enabled ? [...new Set([...(schedule.platforms || []), 'facebook'])] : ['facebook'];
+  const time = schedule.enabled ? schedule.time : document.getElementById('fbAutoPostTime').value;
+  const result = await window.pywebview.api.start_auto_hot_posts(platforms, time);
+  showToast(result.message, !result.success);
+  await pollThreadsBackendState();
+}
+
+async function stopFacebookPostSchedule() {
+  const state = await window.pywebview.api.get_threads_state();
+  const schedule = state.auto_hot_post || {};
+  if (!schedule.enabled || !(schedule.platforms || []).includes('facebook')) return;
+  const otherPlatforms = schedule.platforms.filter(platform => platform !== 'facebook');
+  const result = otherPlatforms.length
+    ? await window.pywebview.api.start_auto_hot_posts(otherPlatforms, schedule.time)
+    : await window.pywebview.api.stop_auto_hot_posts();
+  showToast(result.message, !result.success);
+  await pollThreadsBackendState();
+}
+
 function selectedHotPlatforms() {
   const platforms = [
     ['hotPostFacebook', 'facebook'],
@@ -1206,6 +1261,20 @@ async function pollThreadsBackendState() {
           : 'Chưa có lượt đăng phim hot.');
       }
       const schedule = state.auto_hot_post || {};
+      const fbScheduleTime = document.getElementById('fbAutoPostTime');
+      if (fbScheduleTime && !fbScheduleTime.dataset.loaded && schedule.time) {
+        fbScheduleTime.value = schedule.time;
+        fbScheduleTime.dataset.loaded = '1';
+      }
+      const fbPostStatus = document.getElementById('fbPostStatus');
+      if (fbPostStatus) {
+        const latestFb = (state.hot_published_posts || []).find(row => row.platform === 'facebook');
+        const fbScheduled = !!schedule.enabled && (schedule.platforms || []).includes('facebook');
+        fbPostStatus.textContent = (fbScheduled ? `Đã hẹn đăng Facebook lúc ${schedule.time}, ngày tiếp theo ${schedule.next_date}.` : 'Lịch Facebook đang tắt.')
+          + (state.hot_publish_running ? ' Đang xử lý lượt đăng...' : '')
+          + (latestFb ? ` Bài gần nhất: ${latestFb.film_title} · ${latestFb.status}${latestFb.error_message ? ' · ' + latestFb.error_message : ''}` : '')
+          + ((schedule.blocked || []).includes('facebook') ? ' Facebook đang cần xác minh đăng nhập.' : '');
+      }
       const scheduleInfo = document.getElementById('autoHotPostInfo');
       const scheduleTime = document.getElementById('autoHotPostTime');
       if (scheduleTime && !scheduleTime.dataset.loaded && schedule.time) {

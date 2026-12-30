@@ -6,7 +6,7 @@ from core.db import (
     get_setting, set_setting, log_comment, 
     is_post_already_commented, get_recent_logs,
     get_pending_target_urls, mark_post_status,
-    get_selected_fanpage, count_sent_comments, recent_sent_comments, log_skipped_post,
+    get_selected_fanpage, get_fanpages, count_sent_comments, recent_sent_comments, log_skipped_post,
     get_checkpoint_hold, set_checkpoint_hold, claim_scan_slot
 )
 from core.guardrails import post_quality_error, comment_quality_error, is_checkpoint_message, conservative_scan_minutes
@@ -14,6 +14,7 @@ from core.comment_image import selected_comment_image
 from core.approval_queue import queue_comment
 from core.ai_engine import AIEngine, is_movie_related
 from core.browser_engine import BrowserEngine
+from core.hot_film_publisher import valid_facebook_page_url
 from core.telegram_notifier import TelegramNotifier
 
 class BotWorker:
@@ -100,6 +101,10 @@ class BotWorker:
         today = datetime.now().date()
         return count_sent_comments("comment_logs", str(today), str(today + timedelta(days=1)))
 
+    @staticmethod
+    def review_required():
+        return get_setting("facebook_review_required", get_setting("review_required", "1")) != "0"
+
     def start_auto(self):
         """Bắt đầu chu trình tự động bình luận theo lịch"""
         if get_checkpoint_hold("facebook"):
@@ -107,6 +112,11 @@ class BotWorker:
             return False
         if not get_setting("gemini_api_key", "").strip():
             self.notify_ui("status", "Cần cấu hình Gemini API key để tạo bình luận theo ngữ cảnh trước khi bật tự động.")
+            return False
+        selected_page = get_selected_fanpage()
+        page = next((item for item in get_fanpages() if item["page_name"] == selected_page), None)
+        if not page or not valid_facebook_page_url(page.get("page_url")):
+            self.notify_ui("status", "Fanpage Facebook đang chọn thiếu URL hợp lệ; hãy chọn hoặc thêm lại Page trong Tài khoản & Page.")
             return False
         with self._scan_lock:
             if self.is_running or self.scan_running:
@@ -295,7 +305,7 @@ class BotWorker:
                         log_skipped_post("comment_logs", post_url, post_content[:100], comment_text, reason, current_fanpage_name)
                         continue
 
-                    if get_setting("review_required", "1") == "1":
+                    if self.review_required():
                         try:
                             queued = queue_comment("facebook", post_url, post_content[:400], comment_text,
                                                    selected_comment_image(), current_fanpage_name)

@@ -52,8 +52,6 @@ class AutoHotPostScheduler:
             return {"success": False, "message": "Tài khoản Threads đã tắt; hãy chọn tài khoản đang bật"}
         if not isinstance(time_text, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", time_text):
             return {"success": False, "message": "Giờ đăng phải có dạng HH:MM"}
-        if not get_setting("gemini_api_key", "").strip():
-            return {"success": False, "message": "Cần Gemini API key để viết caption"}
         blocked = [p for p in platforms if get_checkpoint_hold(p)]
         if blocked:
             return {"success": False, "message": "Cần xác minh đăng nhập trước khi bật lịch: " + ", ".join(blocked)}

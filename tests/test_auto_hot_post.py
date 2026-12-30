@@ -75,6 +75,12 @@ class AutoHotPostTests(unittest.TestCase):
         self.assertIn("facebook", result["message"])
         self.assertFalse(self.scheduler.state()["enabled"])
 
+    def test_schedule_does_not_require_gemini_for_site_caption(self):
+        db.set_setting("gemini_api_key", "")
+        result = self.scheduler.start(["facebook"], "19:00")
+        self.assertTrue(result["success"])
+        self.assertEqual(self.scheduler.state()["platforms"], ["facebook"])
+
 
 if __name__ == "__main__":
     unittest.main()

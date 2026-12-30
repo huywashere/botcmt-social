@@ -102,6 +102,18 @@ class BrowserEngine:
             return url.split('?')[0] if url else ""
 
     @staticmethod
+    def clean_managed_page_url(href):
+        """Keep the id needed by profile.php Page links found during a Page scan."""
+        absolute = urllib.parse.urljoin("https://www.facebook.com", href or "")
+        parsed = urllib.parse.urlsplit(absolute)
+        if parsed.scheme != "https" or parsed.hostname not in {"facebook.com", "www.facebook.com"}:
+            return ""
+        if parsed.path.rstrip("/") == "/profile.php":
+            page_id = urllib.parse.parse_qs(parsed.query).get("id", [""])[0]
+            return f"https://www.facebook.com/profile.php?id={page_id}" if page_id.isdigit() else ""
+        return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
+
+    @staticmethod
     def is_valid_post_url(url):
         """Kiểm tra URL có thực sự là bài viết/video/ảnh hay không (tránh nhầm link trang cá nhân)"""
         return valid_post_url(url, "facebook")
@@ -768,23 +780,35 @@ class BrowserEngine:
             if dry_run:
                 return True, "Đã kiểm tra khung soạn Facebook và ảnh xem trước; chưa đăng", ""
             submitted = True
+            click_error = ""
             try:
                 post_button.click(timeout=10000)
-            except Exception:
-                pass
+            except Exception as exc:
+                click_error = str(exc).splitlines()[0][:120]
             try:
-                dialog.wait_for(state="hidden", timeout=12000)
+                dialog.wait_for(state="hidden", timeout=45000)
             except Exception:
-                pass
-            self.page.goto(fanpage_url, wait_until="domcontentloaded", timeout=20000)
-            reason = checkpoint_reason(self.page)
-            if reason:
-                return False, f"CHECKPOINT_DETECTED: {reason}", ""
-            try:
-                self.page.get_by_text(caption, exact=True).first.wait_for(timeout=12000)
-                return True, "Đã xác nhận bài đăng trên Fanpage", fanpage_url
-            except Exception:
-                return False, "Chưa xác nhận được bài đăng Facebook; hãy kiểm tra thủ công, không tự gửi lại", ""
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    return False, f"CHECKPOINT_DETECTED: {reason}", ""
+                detail = click_error or "khung soạn vẫn mở"
+                return False, f"Chưa xác nhận được bài đăng Facebook ({detail}); kiểm tra thủ công, không tự gửi lại", ""
+            self.page.wait_for_timeout(2500)
+            for attempt in range(5):
+                self.page.goto(fanpage_url, wait_until="domcontentloaded", timeout=20000)
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    return False, f"CHECKPOINT_DETECTED: {reason}", ""
+                try:
+                    self.page.locator('[role="feed"], [role="main"]').first.wait_for(timeout=5000)
+                    body = " ".join(self.page.locator("body").inner_text(timeout=8000).split())
+                    if " ".join(caption.split()) in body:
+                        return True, "Đã xác nhận bài đăng trên Fanpage", fanpage_url
+                except Exception:
+                    pass
+                if attempt < 4:
+                    time.sleep(6)
+            return False, "Chưa xác nhận được bài đăng Facebook trên Fanpage; hãy kiểm tra thủ công, không tự gửi lại", ""
         except Exception as exc:
             reason = checkpoint_reason(self.page) if self.page else ""
             if reason:
@@ -815,10 +839,10 @@ class BrowserEngine:
                     lines = [line.strip() for line in text.split("\n") if line.strip()]
                     if lines and lines[0] not in found_names and len(lines[0]) < 60:
                         page_name = lines[0]
+                        clean_url = BrowserEngine.clean_managed_page_url(href)
+                        if not clean_url:
+                            continue
                         found_names.add(page_name)
-                        clean_url = href.split("?")[0]
-                        if not clean_url.startswith("http"):
-                            clean_url = "https://www.facebook.com" + clean_url
                         pages.append({"name": page_name, "url": clean_url})
         except Exception as e:
             print("Lỗi quét Fanpage:", str(e))

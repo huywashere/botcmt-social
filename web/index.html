@@ -192,7 +192,7 @@
     <main class="flex-1 flex flex-col overflow-hidden bg-dark-bg">
 
       <!-- ==================== TAB: NEWSFEED (CHÍNH THEO ẢNH MẪU) ==================== -->
-      <div id="tab-content-newsfeed" class="tab-pane hidden flex-1 flex flex-col p-5 overflow-hidden space-y-4">
+      <div id="tab-content-newsfeed" class="tab-pane hidden flex-1 flex flex-col p-5 overflow-y-auto space-y-4">
 
         <!-- Top bar of Newsfeed tab -->
         <div class="flex items-center justify-between">
@@ -264,11 +264,32 @@
             <button onclick="stopAutoComment()" class="px-3 py-1.5 bg-[#2a1b1b] hover:bg-[#3b2424] text-red-300 rounded-lg font-medium transition border border-red-900/30">
               Dừng
             </button>
+            <label class="flex items-center gap-1.5 text-slate-300"><input id="fbAutoSendComments" type="checkbox" onchange="saveFacebookAutoSend(this.checked)"> Tự gửi bình luận FB</label>
             <span id="autoStatusPill" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700">
               Đang dừng
             </span>
           </div>
         </div>
+
+        <details class="rounded-xl border border-dark-border bg-dark-card px-3 py-2 text-xs text-slate-300">
+          <summary class="cursor-pointer font-semibold text-slate-100">Tự đăng bài Facebook Page · chụp phim và tạo caption</summary>
+          <div class="mt-3 space-y-2">
+            <p>Bot chọn phim trong mục xem nhiều, chụp hai ảnh PC/mobile và viết caption Gen Z giới thiệu web phim. Lịch đăng dùng Page đang chọn; bạn có thể hẹn cùng Threads và X trong tab Threads, phần Đăng phim hot.</p>
+            <p id="fbPageReadiness" class="text-amber-300">Đang kiểm tra Page đang chọn...</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="previewFacebookPost()" class="rounded bg-[#375a49] px-3 py-1.5 font-semibold text-white">Xem trước · không đăng</button>
+              <button onclick="publishFacebookPostOnce()" class="rounded bg-[#274054] px-3 py-1.5 font-semibold text-white">Đăng 1 bài Facebook</button>
+              <label>Đăng hằng ngày lúc <input id="fbAutoPostTime" type="time" value="19:00" class="rounded border border-dark-border bg-dark-input px-2 py-1 text-slate-100"></label>
+              <button onclick="startFacebookPostSchedule()" class="rounded bg-[#275c47] px-3 py-1.5 font-semibold text-white">Bật lịch Facebook</button>
+              <button onclick="stopFacebookPostSchedule()" class="rounded bg-[#44272d] px-3 py-1.5 font-semibold text-white">Dừng lịch</button>
+            </div>
+            <p id="fbPostStatus" class="text-sky-300">Lịch Facebook đang tắt.</p>
+            <div id="fbPostPreview" class="hidden space-y-2 rounded border border-dark-border bg-dark-input p-2">
+              <p id="fbPostPreviewCaption" class="whitespace-pre-wrap text-slate-100"></p>
+              <div class="grid grid-cols-2 gap-2"><img id="fbPostPreviewPc" class="w-full rounded" alt="Ảnh trang phim PC"><img id="fbPostPreviewMobile" class="max-h-44 rounded" alt="Ảnh trang phim mobile"></div>
+            </div>
+          </div>
+        </details>
 
         <!-- Prompt preview box / Rule indicator (as in reference image) -->
         <div class="bg-[#121217] border border-dark-border rounded-xl p-3 text-xs text-slate-300 font-mono space-y-1">
@@ -282,7 +303,7 @@
         </div>
 
         <!-- Two Column Main Body: History Table (Left) + Selected Post Card (Right) -->
-        <div class="flex-1 flex gap-4 overflow-hidden">
+        <div class="flex-1 min-h-[360px] flex gap-4 overflow-hidden">
 
           <!-- Left Table: Lịch sử bình luận newsfeed -->
           <div class="flex-[3] bg-dark-card border border-dark-border rounded-xl flex flex-col overflow-hidden">
@@ -937,7 +958,7 @@
             <input id="inputReviewRequired" type="checkbox" checked onchange="saveReviewRequired(this.checked)">
             Yêu cầu duyệt từng bình luận do bot đề xuất
           </label>
-          <p class="mt-2 text-xs text-slate-400">Mặc định bot chỉ tạo đề xuất. Dừng lượt quét của nền tảng, mở bài gốc và bấm Duyệt & gửi nếu nội dung phù hợp. Tắt tùy chọn này sẽ cho phép bot gửi tự động.</p>
+          <p class="mt-2 text-xs text-slate-400">Tùy chọn này áp dụng cho Threads và X. Facebook có công tắc “Tự gửi bình luận FB” ngay trong tab Newsfeed. Khi tắt tự gửi, bot đưa bình luận vào hàng chờ duyệt.</p>
           <div class="mt-3 flex items-center gap-2 text-xs text-slate-300">
             <label for="inputThreadsDailyLimit">Giới hạn Threads/ngày:</label>
             <input id="inputThreadsDailyLimit" type="number" min="1" max="250" value="5" onchange="saveThreadsDailyLimit(this.value)" class="w-16 bg-dark-input border border-dark-border rounded p-1 text-slate-200">

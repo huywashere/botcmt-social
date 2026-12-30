@@ -16,6 +16,35 @@ class HotFilmPublisherTests(unittest.TestCase):
         self.assertTrue(valid_facebook_page_url("https://www.facebook.com/profile.php?id=12345"))
         self.assertTrue(valid_facebook_page_url("https://www.facebook.com/flexphim"))
 
+    def test_facebook_page_scan_preserves_profile_id(self):
+        from core.browser_engine import BrowserEngine
+
+        self.assertEqual(BrowserEngine.clean_managed_page_url("/profile.php?id=123&ref=pages"),
+                         "https://www.facebook.com/profile.php?id=123")
+        self.assertEqual(BrowserEngine.clean_managed_page_url("/profile.php"), "")
+        self.assertEqual(BrowserEngine.clean_managed_page_url("https://outside.example/page"), "")
+
+    def test_manual_page_selection_requires_valid_url(self):
+        from main import DesktopAPI
+
+        api = DesktopAPI.__new__(DesktopAPI)
+        self.assertFalse(api.add_fanpage("Broken", "https://www.facebook.com/profile.php")["success"])
+        self.assertFalse(api.select_fanpage("Broken"))
+        self.assertTrue(api.add_fanpage("Valid", "https://www.facebook.com/profile.php?id=123")["success"])
+        self.assertTrue(api.select_fanpage("Valid"))
+
+    def test_facebook_auto_comment_mode_and_page_preflight(self):
+        from core.bot_worker import BotWorker
+
+        db.set_setting("review_required", "1")
+        self.assertTrue(BotWorker.review_required())
+        db.set_setting("facebook_review_required", "0")
+        self.assertFalse(BotWorker.review_required())
+        db.set_setting("gemini_api_key", "test-only-key")
+        worker = BotWorker()
+        self.assertFalse(worker.start_auto())
+        self.assertFalse(worker.is_running)
+
     def test_screenshot_is_saved_as_webp(self):
         image = Image.effect_noise((1280, 900), 30).convert("RGB")
         buffer = BytesIO()
