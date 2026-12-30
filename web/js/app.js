@@ -998,7 +998,7 @@ async function previewHotFilm() {
     const result = await window.pywebview.api.preview_hot_film_post([platform]);
     if (result.pc_image && result.mobile_image) {
       document.getElementById('hotFilmPreviewTitle').textContent = result.title || '';
-      document.getElementById('hotFilmPreviewCaption').textContent = result.caption || 'AI chưa tạo được caption; hãy kiểm tra khóa Gemini.';
+      document.getElementById('hotFilmPreviewCaption').textContent = result.caption || 'Chưa tạo được caption giới thiệu FlexPhim.';
       document.getElementById('hotFilmPreviewPc').src = result.pc_image;
       document.getElementById('hotFilmPreviewMobile').src = result.mobile_image;
       document.getElementById('hotFilmPreview').classList.remove('hidden');
@@ -1183,7 +1183,7 @@ async function pollThreadsBackendState() {
         const latest = (state.hot_published_posts || []).find(row => row.platform === platform);
         publishInfo.innerText = state.hot_publish_status || (latest
           ? `${latest.film_title}: ${latest.status}${latest.post_url ? ' · ' + latest.post_url : ''}${latest.error_message ? ' · ' + latest.error_message : ''}`
-          : 'Tài khoản đang chọn sẽ dùng ảnh chụp PC/mobile và caption từ mô tả phim. Bấm “Chụp thử” để xem trước mà không đăng.');
+          : 'Tài khoản đang chọn sẽ dùng ảnh chụp PC/mobile và caption giới thiệu FlexPhim. Bấm “Chụp thử” để xem trước mà không đăng.');
       }
       const hotButton = document.getElementById('btnHotFilmPublish');
       if (hotButton) {

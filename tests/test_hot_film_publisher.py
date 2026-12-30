@@ -35,8 +35,8 @@ class HotFilmPublisherTests(unittest.TestCase):
         film = {"url": "https://flexphim.top/film/preview", "title": "Preview",
                 "description": "A description of the film", "image_path": str(pc), "mobile_image_path": str(mobile)}
         with patch("core.hot_film_publisher.select_hot_film", return_value=film), patch(
-            "core.hot_film_publisher._caption", return_value="Preview caption"
-        ), patch("core.hot_film_publisher.remove_generated_images", return_value=[]) as cleanup, patch(
+            "core.hot_film_publisher.remove_generated_images", return_value=[]
+        ) as cleanup, patch(
             "core.hot_film_publisher._publish_batch", side_effect=AssertionError("must not publish")
         ):
             result = preview_hot_film(["threads"])
@@ -45,14 +45,17 @@ class HotFilmPublisherTests(unittest.TestCase):
         self.assertTrue(result["mobile_image"].startswith("data:image/webp;base64,"))
         cleanup.assert_called_once()
 
-    def test_description_fallback_when_ai_caption_is_rejected(self):
+    def test_caption_introduces_site_without_relying_on_plot(self):
         description = "Hạ Phi Tuyết mang lời nguyền chết yểu và cùng Hỷ Duyệt đi qua những vụ án bí ẩn. " \
                       "Câu chuyện đưa hai người tới một ngôi làng xa xôi."
-        with patch("core.hot_film_publisher._caption", return_value=""):
-            caption, mode = _caption_for_film("Tân Liêu Trai", description)
-        self.assertEqual(mode, "description")
-        self.assertIn("Hạ Phi Tuyết mang lời nguyền", caption)
+        caption, mode = _caption_for_film("Tân Liêu Trai", description)
+        self.assertEqual(mode, "site")
+        self.assertIn("FlexPhim", caption)
+        self.assertIn("https://flexphim.top", caption)
+        self.assertIn("Tân Liêu Trai", caption)
+        self.assertNotIn("Hạ Phi Tuyết", caption)
         self.assertLessEqual(len(caption), 260)
+        self.assertEqual(_caption_for_film("Tân Liêu Trai", "")[0], caption)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -88,7 +91,7 @@ class HotFilmPublisherTests(unittest.TestCase):
 
         with patch("core.hot_film_publisher._preflight", return_value=""), patch(
             "core.hot_film_publisher.select_hot_film", return_value=film
-        ), patch("core.hot_film_publisher._caption", return_value="Hot Film có tình tiết thú vị. Bạn nghĩ sao?"), patch(
+        ), patch(
             "core.hot_film_publisher._engine", side_effect=lambda platform: FakeEngine(platform)
         ), patch("core.hot_film_publisher.remove_generated_images", return_value=[]) as cleanup:
             result = publish_hot_film(["threads", "x"])
@@ -121,7 +124,7 @@ class HotFilmPublisherTests(unittest.TestCase):
 
         with patch("core.hot_film_publisher._preflight", return_value=""), patch(
             "core.hot_film_publisher.select_hot_film", return_value=film
-        ), patch("core.hot_film_publisher._caption", return_value="Caption"), patch(
+        ), patch(
             "core.hot_film_publisher._engine", side_effect=lambda platform: FakeEngine(platform)
         ), patch("core.hot_film_publisher.remove_generated_images", return_value=[]):
             result = publish_hot_film(["threads", second])
@@ -154,7 +157,7 @@ class HotFilmPublisherTests(unittest.TestCase):
 
         with patch("core.hot_film_publisher._preflight", return_value=""), patch(
             "core.hot_film_publisher.select_hot_film", return_value=film
-        ), patch("core.hot_film_publisher._caption", return_value="Hot Film có tình tiết thú vị. Bạn nghĩ sao?"), patch(
+        ), patch(
             "core.hot_film_publisher._engine", side_effect=lambda platform: FakeEngine(platform)
         ), patch("core.hot_film_publisher.remove_generated_images") as cleanup:
             result = publish_hot_film(["threads", "x"])
@@ -186,7 +189,7 @@ class HotFilmPublisherTests(unittest.TestCase):
 
         with patch("core.hot_film_publisher._preflight", return_value=""), patch(
             "core.hot_film_publisher.select_hot_film", return_value=film
-        ), patch("core.hot_film_publisher._caption", return_value="Caption"), patch(
+        ), patch(
             "core.hot_film_publisher._engine", side_effect=lambda platform: FakeEngine(platform)
         ), patch("core.hot_film_publisher.remove_generated_images") as cleanup:
             result = publish_hot_film(["threads", "x"])

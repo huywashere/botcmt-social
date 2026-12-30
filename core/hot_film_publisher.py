@@ -1,6 +1,7 @@
 """Publish a genuinely top-viewed FlexPhim film only after an explicit button press."""
 
 import base64
+import hashlib
 import os
 from io import BytesIO
 import re
@@ -21,7 +22,7 @@ from core.db import (
 from core.guardrails import is_checkpoint_message
 from core.publish_images import remove_generated_images
 from core.threads_engine import ThreadsEngine
-from core.threads_publisher import _caption, _film_url
+from core.threads_publisher import _film_url
 from core.x_engine import XEngine
 
 SITE = "https://flexphim.top"
@@ -76,13 +77,6 @@ def select_hot_film(platforms):
                     title = " ".join(heading.inner_text().split())
                     if not title or len(title) > 100:
                         continue
-                    description_heading = page.get_by_role("heading", name="Nội Dung Phim").first
-                    description = description_heading.evaluate(
-                        "el => [...el.parentElement.querySelectorAll('p')].map(p => p.innerText).filter(s => s.length > 50).join(' ')"
-                    )
-                    description = " ".join(description.split())[:1600]
-                    if len(description) < 60:
-                        continue
                     page.wait_for_function(
                         "() => [...document.querySelectorAll('main img')].some(img => {"
                         "const r = img.getBoundingClientRect(); return r.width >= 180 && r.height >= 270 && img.naturalWidth > 0})",
@@ -132,7 +126,7 @@ def select_hot_film(platforms):
                         finally:
                             mobile_context.close()
                         captured = True
-                        return {"url": url, "title": title, "description": description,
+                        return {"url": url, "title": title, "description": "",
                                 "image_path": str(image_path), "mobile_image_path": str(mobile_image_path),
                                 "views": item.get("views")}
                     finally:
@@ -143,7 +137,7 @@ def select_hot_film(platforms):
                     continue
         finally:
             browser.close()
-    raise RuntimeError("Chưa có phim hot mới với trang chi tiết và mô tả đủ rõ")
+    raise RuntimeError("Chưa có phim xem nhiều mới với trang chi tiết chụp được")
 
 
 def _facebook_page():
@@ -207,24 +201,21 @@ def _remove_batch_images(batch_id):
     return True
 
 
-def _caption_for_film(title, description, max_length=260):
-    """Prefer Gemini; fall back to an exact excerpt of the film description."""
-    caption = _caption(title, description, max_length=max_length)
-    if caption:
-        return caption, "ai"
-    clean = " ".join(re.sub(r"https?://\S+|www\.\S+|#[\w]+", "", description).split())
-    prefix, suffix = f"{title}: ", " Bạn nghĩ sao về câu chuyện này?"
-    budget = min(160, max_length - len(prefix) - len(suffix) - 1)
-    if budget < 35 or len(clean) < 45:
+def _caption_for_film(title, description="", max_length=260):
+    """Introduce FlexPhim; use the selected ranked film only as a concrete example."""
+    clean_title = " ".join(str(title).split()).strip(" ,.;:!?")
+    if not clean_title:
         return "", ""
-    sentences = re.split(r"(?<=[.!?])\s+", clean)
-    excerpt = next((sentence for sentence in sentences if 35 <= len(sentence) <= budget), "")
-    if not excerpt:
-        excerpt = clean[:budget]
-        if len(clean) > budget:
-            excerpt = excerpt.rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
-    caption = prefix + excerpt + suffix
-    return (caption, "description") if 35 <= len(caption) <= max_length else ("", "")
+    if len(clean_title) > 58:
+        clean_title = clean_title[:58].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
+    templates = (
+        "Đang tìm phim để xem? Ghé FlexPhim để lướt mục phim xem nhiều. Hôm nay có {title}; hai ảnh là trang phim trên PC và điện thoại. Xem thêm: {site}",
+        "Muốn chọn phim tối nay? Trên FlexPhim có mục phim xem nhiều để bạn tham khảo, chẳng hạn {title}. Đây là giao diện trang phim trên PC và điện thoại: {site}",
+        "Lướt FlexPhim để tìm phim hợp gu nhé. {title} là một phim trong mục xem nhiều; hai ảnh chụp cho thấy trang phim trên PC và điện thoại. Xem tại {site}",
+    )
+    index = int.from_bytes(hashlib.sha256(clean_title.encode("utf-8")).digest()[:2], "big") % len(templates)
+    caption = templates[index].format(title=clean_title, site=SITE)
+    return (caption, "site") if 35 <= len(caption) <= max_length else ("", "")
 
 
 def _publish_batch(batch_id):
@@ -297,7 +288,7 @@ def publish_hot_film(platforms):
     if not caption:
         remove_generated_images((film["image_path"], film["mobile_image_path"]),
                                 "social_post_images", r"hot-[a-z0-9-]+-(?:pc|mobile)\.webp")
-        return {"success": False, "message": "AI chưa tạo được caption bám đúng mô tả phim hot"}
+        return {"success": False, "message": "Chưa tạo được caption giới thiệu FlexPhim"}
     batch_id = reserve_hot_batch(platforms, film, caption)
     if not batch_id:
         remove_generated_images((film["image_path"], film["mobile_image_path"]),
@@ -319,7 +310,7 @@ def preview_hot_film(platforms):
         caption, caption_mode = _caption_for_film(film["title"], film["description"])
         images = ["data:image/webp;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii") for path in paths]
         return {"success": bool(caption), "message": "Đã chụp trang phim và tạo caption; chưa đăng bài" if caption else
-                "Đã chụp trang phim nhưng mô tả chưa đủ để tạo caption; chưa đăng bài",
+                "Đã chụp trang phim nhưng chưa tạo được caption giới thiệu FlexPhim; chưa đăng bài",
                 "title": film["title"], "film_url": film["url"], "caption": caption,
                 "caption_mode": caption_mode,
                 "pc_image": images[0], "mobile_image": images[1]}
