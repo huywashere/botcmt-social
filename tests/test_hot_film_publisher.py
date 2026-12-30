@@ -166,6 +166,37 @@ class HotFilmPublisherTests(unittest.TestCase):
         self.assertEqual(len(db.recent_hot_posts()), 2)
         self.assertEqual({row["status"] for row in db.recent_hot_posts()}, {"Lỗi", "Chưa gửi"})
 
+    def test_unconfirmed_threads_post_stops_batch_without_retry(self):
+        db.set_setting("auto_hot_post_enabled", "1")
+        film = {"url": "https://flexphim.top/film/unconfirmed", "title": "Unconfirmed",
+                "description": "A film description", "image_path": "pc.webp", "mobile_image_path": "mobile.webp"}
+
+        class FakeEngine:
+            calls = []
+
+            def __init__(self, platform):
+                self.platform = platform
+
+            def publish_post(self, caption, paths):
+                self.__class__.calls.append(self.platform)
+                return False, "Chưa xác nhận được bài đăng: chưa thấy trên trang cá nhân Threads", ""
+
+            def close(self):
+                pass
+
+        with patch("core.hot_film_publisher._preflight", return_value=""), patch(
+            "core.hot_film_publisher.select_hot_film", return_value=film
+        ), patch("core.hot_film_publisher._caption", return_value="Caption"), patch(
+            "core.hot_film_publisher._engine", side_effect=lambda platform: FakeEngine(platform)
+        ), patch("core.hot_film_publisher.remove_generated_images") as cleanup:
+            result = publish_hot_film(["threads", "x"])
+            cleanup.assert_not_called()
+        self.assertFalse(result["success"])
+        self.assertEqual(result["results"]["threads"]["status"], "Cần kiểm tra")
+        self.assertEqual(FakeEngine.calls, ["threads"])
+        self.assertEqual(db.get_setting("auto_hot_post_enabled"), "0")
+        self.assertFalse(resume_hot_film(result["batch_id"])["success"])
+
     def test_review_then_resume_sends_only_missing_platform(self):
         pc = Path(self.temp.name) / "pc.webp"
         mobile = Path(self.temp.name) / "mobile.webp"

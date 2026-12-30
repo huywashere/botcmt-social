@@ -552,14 +552,31 @@ class ThreadsEngine:
                 return True, "Đã kiểm tra khung soạn Threads và ảnh xem trước; chưa đăng", ""
             # The click can submit even if navigation times out. Never click twice.
             submitted = True
+            http_errors = []
+            self.page.on("response", lambda response: http_errors.append(response.status)
+                         if response.request.method == "POST" and response.status >= 400 else None)
+            click_error = ""
             try:
                 post_button.click(timeout=10000)
-            except Exception:
-                pass
+            except Exception as exc:
+                click_error = str(exc).splitlines()[0][:120]
             try:
-                dialog.wait_for(state="hidden", timeout=12000)
+                dialog.wait_for(state="hidden", timeout=45000)
             except Exception:
-                return False, "Chưa xác nhận được bài đăng: khung soạn vẫn mở; hãy kiểm tra Threads thủ công, không tự gửi lại", ""
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    return False, f"CHECKPOINT_DETECTED: {reason}", ""
+                try:
+                    alerts = [text.strip() for text in self.page.locator('[role="alert"]').all_inner_texts(timeout=2000) if text.strip()]
+                except Exception:
+                    alerts = []
+                detail = (alerts[-1][:160] if alerts else click_error) or "nút Đăng chưa hoàn tất"
+                return False, f"Chưa xác nhận được bài đăng: khung soạn vẫn mở ({detail}); kiểm tra thủ công, không tự gửi lại", ""
+            self.page.wait_for_timeout(2500)
+            try:
+                feedback = [text.strip() for text in self.page.locator('[role="alert"]').all_inner_texts(timeout=2000) if text.strip()]
+            except Exception:
+                feedback = []
             profile_url = f"{BASE_URL}/@{account}"
             for attempt in range(4):
                 self.page.goto(profile_url, wait_until="domcontentloaded", timeout=18000)
@@ -580,7 +597,11 @@ class ThreadsEngine:
                     return True, "Đã xác nhận bài đăng trên trang cá nhân Threads", link or profile_url
                 if attempt < 3:
                     time.sleep(5)
-            return False, "Chưa thấy bài trên trang cá nhân Threads sau khi gửi; hãy kiểm tra thủ công, không tự gửi lại", ""
+            detail = (feedback[-1][:140] if feedback else "") or (
+                "HTTP " + ", ".join(str(code) for code in http_errors[-3:]) if http_errors else ""
+            )
+            suffix = f" ({detail})" if detail else ""
+            return False, "Chưa xác nhận được bài đăng: chưa thấy trên trang cá nhân Threads" + suffix + "; hãy kiểm tra thủ công, không tự gửi lại", ""
         except Exception as exc:
             message = str(exc)
             if checkpoint_reason(self.page):
