@@ -6,7 +6,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from core import db
-from core.hot_film_publisher import publish_hot_film, preview_hot_film, resume_hot_film, resolve_hot_film_platform, _save_webp, _engine, valid_facebook_page_url
+from core.hot_film_publisher import publish_hot_film, preview_hot_film, resume_hot_film, resolve_hot_film_platform, _save_webp, _engine, _caption_for_film, valid_facebook_page_url
 
 
 class HotFilmPublisherTests(unittest.TestCase):
@@ -44,6 +44,15 @@ class HotFilmPublisherTests(unittest.TestCase):
         self.assertTrue(result["pc_image"].startswith("data:image/webp;base64,"))
         self.assertTrue(result["mobile_image"].startswith("data:image/webp;base64,"))
         cleanup.assert_called_once()
+
+    def test_description_fallback_when_ai_caption_is_rejected(self):
+        description = "Hạ Phi Tuyết mang lời nguyền chết yểu và cùng Hỷ Duyệt đi qua những vụ án bí ẩn. " \
+                      "Câu chuyện đưa hai người tới một ngôi làng xa xôi."
+        with patch("core.hot_film_publisher._caption", return_value=""):
+            caption, mode = _caption_for_film("Tân Liêu Trai", description)
+        self.assertEqual(mode, "description")
+        self.assertIn("Hạ Phi Tuyết mang lời nguyền", caption)
+        self.assertLessEqual(len(caption), 260)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -130,6 +139,7 @@ class HotFilmPublisherTests(unittest.TestCase):
         start.assert_called_once_with(["threads:" + account_id])
 
     def test_checkpoint_stops_remaining_platforms(self):
+        db.set_setting("auto_hot_post_enabled", "1")
         film = {"url": "https://flexphim.top/film/hot-film", "title": "Hot Film", "description": "A long movie description", "image_path": "pc.png", "mobile_image_path": "mobile.png", "views": 50}
 
         class FakeEngine:
@@ -150,6 +160,7 @@ class HotFilmPublisherTests(unittest.TestCase):
             result = publish_hot_film(["threads", "x"])
             cleanup.assert_not_called()
         self.assertFalse(result["success"])
+        self.assertEqual(db.get_setting("auto_hot_post_enabled"), "0")
         self.assertEqual(FakeEngine.calls, ["threads"])
         self.assertIsNotNone(db.get_checkpoint_hold("threads"))
         self.assertEqual(len(db.recent_hot_posts()), 2)

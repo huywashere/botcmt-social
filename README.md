@@ -97,6 +97,7 @@ c:\bot-cmt fb\
 - Sau khi tất cả nền tảng đã chọn xác nhận đăng thành công, bot tự xóa hai ảnh chụp tạm. Nếu có kết quả cần kiểm tra, bot giữ ảnh để đối chiếu. Nút đăng một bài Threads cũng tự xóa ảnh tạm sau khi đăng thành công.
 - Bấm **Kiểm tra khung soạn, không đăng** để thử hai ảnh WebP trên những nền tảng đã chọn. Nếu một lượt đăng dở dang, từng nền tảng hiện trạng thái riêng: mở trang gốc kiểm tra, chọn **Đã đăng** hoặc **Chưa đăng**, sau đó bấm **Tiếp tục phần chưa gửi**. Bot không tự gửi lại lượt chưa xác nhận.
 - Bot ghi kết quả riêng cho từng nền tảng, không tự thử lại nếu chưa xác nhận được bài đã lên. Nếu FlexPhim tạm thời không trả bảng xếp hạng, tác vụ dừng mà không đăng bài.
+- Nếu Gemini trả caption không đạt kiểm tra, bot tạo câu ngắn từ đúng mô tả phim rồi mới tiếp tục. Sau khi bấm đăng Threads, bot kiểm tra trang cá nhân nhiều lượt; khi chưa thấy bài, trạng thái là **Cần kiểm tra**, giữ ảnh và tắt lịch tự đăng cho tới khi bạn đối chiếu thủ công.
 
 ### Tải ảnh để bình luận
 

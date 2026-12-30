@@ -559,16 +559,28 @@ class ThreadsEngine:
             try:
                 dialog.wait_for(state="hidden", timeout=12000)
             except Exception:
-                pass
-            self.page.goto(f"{BASE_URL}/@{account}", wait_until="domcontentloaded", timeout=18000)
-            reason = checkpoint_reason(self.page)
-            if reason:
-                return False, f"CHECKPOINT_DETECTED: {reason}", ""
-            try:
-                self.page.get_by_text(caption, exact=True).first.wait_for(timeout=12000)
-                return True, "Đã xác nhận bài đăng trên trang cá nhân Threads", f"{BASE_URL}/@{account}"
-            except Exception:
-                return False, "Chưa xác nhận được bài đăng; hãy kiểm tra Threads thủ công, không tự gửi lại", ""
+                return False, "Chưa xác nhận được bài đăng: khung soạn vẫn mở; hãy kiểm tra Threads thủ công, không tự gửi lại", ""
+            profile_url = f"{BASE_URL}/@{account}"
+            for attempt in range(4):
+                self.page.goto(profile_url, wait_until="domcontentloaded", timeout=18000)
+                reason = checkpoint_reason(self.page)
+                if reason:
+                    return False, f"CHECKPOINT_DETECTED: {reason}", ""
+                body = " ".join(self.page.locator("body").inner_text(timeout=8000).split())
+                if caption in body:
+                    link = ""
+                    try:
+                        text_node = self.page.get_by_text(caption, exact=True).first
+                        if text_node.count():
+                            link = text_node.evaluate(
+                                "el => el.closest('article')?.querySelector('a[href*=\"/post/\"]')?.href || ''"
+                            )
+                    except Exception:
+                        pass
+                    return True, "Đã xác nhận bài đăng trên trang cá nhân Threads", link or profile_url
+                if attempt < 3:
+                    time.sleep(5)
+            return False, "Chưa thấy bài trên trang cá nhân Threads sau khi gửi; hãy kiểm tra thủ công, không tự gửi lại", ""
         except Exception as exc:
             message = str(exc)
             if checkpoint_reason(self.page):

@@ -16,7 +16,7 @@ from core.db import (
     get_checkpoint_hold, get_fanpages, get_selected_fanpage, hot_posted_urls,
     recent_threads_posts, reserve_hot_batch, hot_batch_rows, mark_hot_post_sending,
     finish_hot_post, review_hot_post, clear_hot_batch_images, set_checkpoint_hold,
-    valid_hot_platform, threads_account_key,
+    valid_hot_platform, threads_account_key, set_setting,
 )
 from core.guardrails import is_checkpoint_message
 from core.publish_images import remove_generated_images
@@ -207,6 +207,26 @@ def _remove_batch_images(batch_id):
     return True
 
 
+def _caption_for_film(title, description, max_length=260):
+    """Prefer Gemini; fall back to an exact excerpt of the film description."""
+    caption = _caption(title, description, max_length=max_length)
+    if caption:
+        return caption, "ai"
+    clean = " ".join(re.sub(r"https?://\S+|www\.\S+|#[\w]+", "", description).split())
+    prefix, suffix = f"{title}: ", " Bạn nghĩ sao về câu chuyện này?"
+    budget = min(160, max_length - len(prefix) - len(suffix) - 1)
+    if budget < 35 or len(clean) < 45:
+        return "", ""
+    sentences = re.split(r"(?<=[.!?])\s+", clean)
+    excerpt = next((sentence for sentence in sentences if 35 <= len(sentence) <= budget), "")
+    if not excerpt:
+        excerpt = clean[:budget]
+        if len(clean) > budget:
+            excerpt = excerpt.rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
+    caption = prefix + excerpt + suffix
+    return (caption, "description") if 35 <= len(caption) <= max_length else ("", "")
+
+
 def _publish_batch(batch_id):
     rows = hot_batch_rows(batch_id)
     if not rows:
@@ -251,6 +271,8 @@ def _publish_batch(batch_id):
             engine.close()
     current = hot_batch_rows(batch_id)
     all_posted = bool(current) and all(row["status"] == "Đã đăng" for row in current)
+    if not all_posted:
+        set_setting("auto_hot_post_enabled", "0")
     images_removed = _remove_batch_images(batch_id) if all_posted else False
     return {"success": all_posted, "batch_id": batch_id, "film": title, "film_url": film_url,
             "results": results, "images_removed": images_removed,
@@ -271,7 +293,7 @@ def publish_hot_film(platforms):
         if error:
             return {"success": False, "message": error}
     film = select_hot_film(platforms)
-    caption = _caption(film["title"], film["description"], max_length=260)
+    caption, caption_mode = _caption_for_film(film["title"], film["description"])
     if not caption:
         remove_generated_images((film["image_path"], film["mobile_image_path"]),
                                 "social_post_images", r"hot-[a-z0-9-]+-(?:pc|mobile)\.webp")
@@ -281,7 +303,9 @@ def publish_hot_film(platforms):
         remove_generated_images((film["image_path"], film["mobile_image_path"]),
                                 "social_post_images", r"hot-[a-z0-9-]+-(?:pc|mobile)\.webp")
         return {"success": False, "message": "Phim đã có trong lịch sử đăng; chưa gửi trùng"}
-    return _publish_batch(batch_id)
+    result = _publish_batch(batch_id)
+    result["caption_mode"] = caption_mode
+    return result
 
 
 def preview_hot_film(platforms):
@@ -292,11 +316,12 @@ def preview_hot_film(platforms):
     film = select_hot_film(platforms)
     paths = (film["image_path"], film["mobile_image_path"])
     try:
-        caption = _caption(film["title"], film["description"], max_length=260)
+        caption, caption_mode = _caption_for_film(film["title"], film["description"])
         images = ["data:image/webp;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii") for path in paths]
         return {"success": bool(caption), "message": "Đã chụp trang phim và tạo caption; chưa đăng bài" if caption else
-                "Đã chụp trang phim nhưng AI chưa tạo được caption; chưa đăng bài",
+                "Đã chụp trang phim nhưng mô tả chưa đủ để tạo caption; chưa đăng bài",
                 "title": film["title"], "film_url": film["url"], "caption": caption,
+                "caption_mode": caption_mode,
                 "pc_image": images[0], "mobile_image": images[1]}
     finally:
         remove_generated_images(paths, "social_post_images", r"hot-[a-z0-9-]+-(?:pc|mobile)\.webp")
