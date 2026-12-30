@@ -46,6 +46,15 @@ class FakePage:
 
 
 class GuardrailTests(unittest.TestCase):
+    def test_blocked_movie_pages_match_punctuation_variants(self):
+        from core.ai_engine import is_blocked_post
+
+        for handle in ("chophim", "cho_phim", "chợ_phim", "to.phim", "sofa_flix", "mam.phim", "vuon_phim"):
+            with self.subTest(handle=handle):
+                self.assertTrue(is_blocked_post(url=f"https://www.threads.com/@{handle}/post/ABC123"))
+        self.assertTrue(is_blocked_post(author="Mâm-Phim Review"))
+        self.assertFalse(is_blocked_post(author="Người mê phim", url="https://www.threads.com/@moviefan/post/ABC123"))
+
     def test_ai_generation_skips_uncited_response(self):
         from core.ai_engine import AIEngine
 

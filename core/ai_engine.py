@@ -1,5 +1,6 @@
 import os
 import re
+import unicodedata
 import random
 import base64
 import requests
@@ -127,6 +128,10 @@ def is_blocked_post(author="", url="", content=""):
     url_clean = (url or "").lower()
     content_clean = (content or "").lower()
 
+    def compact_name(value):
+        plain = unicodedata.normalize("NFKD", value.casefold().replace("đ", "d"))
+        return re.sub(r"[^a-z0-9]", "", plain)
+
     # Trích xuất handle tài khoản từ URL (Threads hoặc X)
     handle = ""
     m_threads = re.search(r'/@([^/?]+)', url_clean)
@@ -140,6 +145,8 @@ def is_blocked_post(author="", url="", content=""):
     raw_blocked = get_setting("blocked_authors", "")
     custom = [b.strip().lower() for b in raw_blocked.split(",") if b.strip()] if raw_blocked else []
     all_blocked = set(DEFAULT_BLOCKED_AUTHORS + custom)
+    compact_author = compact_name(author_clean)
+    compact_handle = compact_name(handle)
 
     for bad in all_blocked:
         bad_clean = bad.strip().lower()
@@ -147,6 +154,9 @@ def is_blocked_post(author="", url="", content=""):
             continue
         # 1. Kiểm tra tên tác giả / display name
         if bad_clean in author_clean:
+            return True
+        compact_bad = compact_name(bad_clean)
+        if compact_bad and (compact_bad in compact_author or compact_bad in compact_handle):
             return True
         # 2. Kiểm tra username/handle
         bad_nospace = bad_clean.replace(" ", "")
