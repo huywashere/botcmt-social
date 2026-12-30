@@ -56,7 +56,7 @@ c:\bot-cmt fb\
 ## 🚀 Hướng Dẫn Sử Dụng
 
 ### Bước 1: Khởi động phần mềm
-- Nhấp đúp **Social Comment Bot** trên Desktop để mở giao diện không có cửa sổ terminal; sau khi mở có thể ghim icon của cửa sổ lên taskbar. Bấm shortcut lần nữa sẽ đưa cửa sổ đang chạy lên trước thay vì mở bot trùng. File `run.bat` dành cho lúc cần xem lỗi trực tiếp trong terminal. Nếu khởi động nền thất bại, xem `bot_startup_error.log` trong thư mục dự án.
+- Nhấp đúp **Social Comment Bot** trên Desktop để mở `SocialCommentBot.exe` không có cửa sổ terminal; có thể ghim file `.exe` hoặc icon cửa sổ đang mở lên taskbar. Bấm lần nữa sẽ đưa cửa sổ đang chạy lên trước. File `.exe` và mã nguồn dùng chung `bot_database.db` cùng các thư mục phiên đăng nhập trong thư mục dự án. File `run.bat` dành cho lúc cần xem lỗi trực tiếp trong terminal. Nếu khởi động thất bại, xem `bot_startup_error.log` trong thư mục dự án.
 
 ### Bước 2: Đăng nhập Facebook
 - Vào tab **Tài khoản & Page** -> Bấm **"Mở trình duyệt đăng nhập Facebook"**.

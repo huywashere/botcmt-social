@@ -1,21 +1,13 @@
 @echo off
 chcp 65001 >nul
-title Dong Goi Facebook Page Auto Commenter sang .EXE
 cd /d "%~dp0"
-echo ========================================================
-echo   DONG GOI PHAN MEM SANG FILE .EXE DOC LAP
-echo ========================================================
-echo Dang cai dat PyInstaller...
-python -m pip install pyinstaller
-echo Dang dong goi file executable...
-python -m PyInstaller --noconfirm --onedir --windowed ^
+python -m pip install --disable-pip-version-check pyinstaller || exit /b 1
+python -m PyInstaller --noconfirm --clean --onefile --windowed ^
+    --icon "web\assets\bot-logo.ico" ^
     --add-data "web;web" ^
-    --add-data "core;core" ^
-    --name "FacebookAutoCommenter" ^
-    main.py
-echo ========================================================
-echo   HOAN TAT!
-echo File .exe da duoc tao trong thu muc: dist\FacebookAutoCommenter\
-echo ========================================================
-pause
+    --name "SocialCommentBot" ^
+    --distpath "." ^
+    --workpath "build\pyinstaller" ^
+    main.py || exit /b 1
+echo Built SocialCommentBot.exe in %~dp0
 

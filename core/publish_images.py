@@ -2,8 +2,9 @@
 
 import re
 from pathlib import Path
+from core.paths import DATA_ROOT
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = DATA_ROOT
 
 
 def remove_generated_images(paths, folder_name, filename_pattern):

@@ -830,11 +830,17 @@ async function loadThreadsAccounts() {
       `<option value="${escapeHtml(account.id)}">${escapeHtml(account.label)}</option>`).join('');
     picker.value = result.selected;
   }
+  const selectedAccount = threadsAccounts.find(account => account.id === result.selected);
+  const loginBadge = document.getElementById('threadsLoginStatusBadge');
+  if (loginBadge && selectedAccount) {
+    loginBadge.innerText = `${selectedAccount.label}: ${selectedAccount.checkpoint_hold ? 'cần xác minh' : selectedAccount.login_checked ? 'đã kiểm tra đăng nhập' : 'cần kiểm tra đăng nhập'}`;
+    loginBadge.className = selectedAccount.checkpoint_hold ? 'text-amber-400 font-semibold' : selectedAccount.login_checked ? 'text-emerald-400 font-semibold' : 'text-slate-300 font-semibold';
+  }
   const defaultPublisher = document.getElementById('btnThreadsPublishFilm');
   if (defaultPublisher) defaultPublisher.title = 'Dùng tài khoản Threads đang chọn và ảnh chụp PC/mobile từ FlexPhim';
   const status = document.getElementById('threadsAccountsStatus');
   if (status) status.innerHTML = threadsAccounts.map(account => {
-    const state = account.checkpoint_hold ? 'Cần xác minh' : account.is_running ? 'Đang chạy' : account.scan_running ? 'Đang quét' : 'Đang dừng';
+    const state = account.checkpoint_hold ? 'Cần xác minh' : account.is_running ? 'Đang chạy' : account.scan_running ? 'Đang quét' : account.login_checked ? 'Đã đăng nhập' : 'Chưa kiểm tra đăng nhập';
     const color = account.checkpoint_hold ? 'text-amber-300 border-amber-700' : account.is_running ? 'text-emerald-300 border-emerald-700' : 'text-slate-300 border-dark-border';
     return `<span class="rounded-full border px-2 py-0.5 ${color}">${escapeHtml(account.label)} · ${state}</span>`;
   }).join('');
@@ -896,6 +902,7 @@ function updateThreadsInterval(val) {
 async function openThreadsLoginBrowser() {
   const result = await window.pywebview.api.open_threads_login_browser();
   showToast(result.message, !result.success);
+  if (result.success) await loadThreadsAccounts();
 }
 
 async function checkThreadsLoginStatus() {
@@ -907,14 +914,15 @@ async function checkThreadsLoginStatus() {
       badge.innerText = "Trạng thái: Đã đăng nhập Threads";
       badge.className = "text-emerald-400 font-semibold";
     }
-    showToast("Tài khoản Threads đã sẵn sàng!");
+    showToast(res.message);
     await loadThreadsAccounts();
   } else {
     if (badge) {
       badge.innerText = "Trạng thái: Chưa đăng nhập Threads";
       badge.className = "text-amber-400 font-semibold";
     }
-    showToast("Chưa đăng nhập Threads. Hãy bấm 'Đăng nhập Threads'.", true);
+    showToast(res?.message || "Chưa đăng nhập Threads. Hãy bấm 'Đăng nhập Threads'.", true);
+    await loadThreadsAccounts();
   }
 }
 

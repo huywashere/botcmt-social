@@ -13,6 +13,7 @@ from playwright.sync_api import sync_playwright
 from core.db import get_setting, recent_threads_posts, reserve_threads_post, finish_threads_post, clear_threads_post_image, get_checkpoint_hold, set_checkpoint_hold
 from core.guardrails import is_checkpoint_message
 from core.publish_images import remove_generated_images
+from core.paths import DATA_ROOT
 from core.threads_engine import ThreadsEngine
 
 SITE = "https://flexphim.top"
@@ -100,7 +101,7 @@ def _select_film_and_image():
                 film = _film_data(page, url)
                 if not film:
                     continue
-                out_dir = Path(os.path.dirname(os.path.dirname(__file__))) / "threads_post_images"
+                out_dir = DATA_ROOT / "threads_post_images"
                 out_dir.mkdir(exist_ok=True)
                 image_path = out_dir / (url.rsplit("/", 1)[-1] + "-" + uuid.uuid4().hex[:12] + ".jpg")
                 for image_url in film["image_urls"][1:] + film["image_urls"][:1]:

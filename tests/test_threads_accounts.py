@@ -1,7 +1,7 @@
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from core import db
 
@@ -49,6 +49,34 @@ class ThreadsAccountTests(unittest.TestCase):
             self.assertTrue(api.start_all_threads_auto()["success"])
             first.assert_called_once()
             second.assert_called_once()
+
+    def test_login_browser_uses_selected_account_profile(self):
+        from main import DesktopAPI
+
+        api = DesktopAPI()
+        second_id = api.add_threads_account("Threads thứ hai")["account_id"]
+        with patch("main.ThreadsEngine") as engine_type:
+            self.assertTrue(api.open_threads_login_browser()["success"])
+            engine_type.assert_called_once_with(headless=False, account_id=second_id)
+            engine_type.return_value.open_for_login.assert_called_once()
+            engine_type.reset_mock()
+            api.select_threads_account("default")
+            self.assertTrue(api.open_threads_login_browser()["success"])
+            engine_type.assert_called_once_with(headless=False, account_id="default")
+
+    def test_failed_browser_launch_releases_account(self):
+        from core.threads_engine import ThreadsEngine
+
+        account_id = db.add_threads_account("Threads thứ hai")
+        engine = ThreadsEngine(account_id=account_id)
+        playwright = MagicMock()
+        playwright.chromium.launch_persistent_context.side_effect = RuntimeError("profile busy")
+        with patch("core.threads_engine.sync_playwright") as start_playwright, patch("core.threads_engine.time.sleep"):
+            start_playwright.return_value.start.return_value = playwright
+            with self.assertRaisesRegex(RuntimeError, "profile busy"):
+                engine.start()
+        self.assertNotIn(account_id, ThreadsEngine._active_instances)
+        playwright.stop.assert_called_once()
 
     def test_same_post_can_only_be_claimed_by_one_account(self):
         from core.approval_queue import queue_comment

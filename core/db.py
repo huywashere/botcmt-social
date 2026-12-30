@@ -9,7 +9,9 @@ import uuid
 from datetime import datetime
 from core.secret_store import SECRET_KEYS, protect, reveal
 
-DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bot_database.db")
+from core.paths import DATA_ROOT
+
+DB_PATH = str(DATA_ROOT / "bot_database.db")
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
@@ -859,7 +861,7 @@ def resolve_comment_review(table, log_id, was_sent):
 def export_logs_to_csv(filepath=None):
     """Xuất toàn bộ lịch sử bình luận ra file CSV tương thích tốt với Excel tiếng Việt"""
     if not filepath:
-        filepath = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lich_su_comment.csv")
+        filepath = str(DATA_ROOT / "lich_su_comment.csv")
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM comment_logs ORDER BY id DESC")
@@ -922,7 +924,7 @@ def is_threads_post_already_commented(post_url):
 def export_threads_logs_to_csv(filepath=None):
     """Xuất toàn bộ lịch sử bình luận Threads ra file CSV"""
     if not filepath:
-        filepath = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lich_su_comment_threads.csv")
+        filepath = str(DATA_ROOT / "lich_su_comment_threads.csv")
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM threads_comment_logs ORDER BY id DESC")
@@ -969,7 +971,7 @@ def is_x_post_already_commented(post_url):
 def export_x_logs_to_csv(filepath=None):
     """Xuất toàn bộ lịch sử bình luận X (Twitter) ra file CSV"""
     if not filepath:
-        filepath = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lich_su_comment_x.csv")
+        filepath = str(DATA_ROOT / "lich_su_comment_x.csv")
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM x_comment_logs ORDER BY id DESC")

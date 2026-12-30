@@ -12,8 +12,9 @@ from PIL import Image, UnidentifiedImageError
 
 from core.db import get_setting, set_setting
 from core.guardrails import normalize_image_paths
+from core.paths import DATA_ROOT
 
-IMAGE_DIR = Path(os.path.dirname(os.path.dirname(__file__))) / "comment_images"
+IMAGE_DIR = DATA_ROOT / "comment_images"
 MAX_BYTES = 8 * 1024 * 1024
 MIME_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
 

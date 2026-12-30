@@ -10,8 +10,9 @@ from core.db import get_setting, log_threads_comment, is_threads_post_already_co
 from core.ai_engine import is_vietnamese_text, is_blocked_post, is_movie_related
 from core.guardrails import valid_post_url, checkpoint_reason, confirm_comment_visible, normalize_image_paths
 from core.comment_image import attach_comment_image
+from core.paths import DATA_ROOT
 
-THREADS_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "threads_user_data")
+THREADS_DATA_DIR = str(DATA_ROOT / "threads_user_data")
 os.makedirs(THREADS_DATA_DIR, exist_ok=True)
 BASE_URL = "https://www.threads.com"
 
@@ -41,7 +42,7 @@ class ThreadsEngine:
     def __init__(self, headless=True, proxy=None, account_id="default"):
         self.account_id = account_id
         self.account_key = threads_account_key(account_id)
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        root = str(DATA_ROOT)
         self.data_dir = THREADS_DATA_DIR if account_id == "default" else os.path.join(root, "threads_profiles", account_id)
         os.makedirs(self.data_dir, exist_ok=True)
         self.headless = headless
@@ -173,33 +174,35 @@ class ThreadsEngine:
         if channel:
             launch_kwargs["channel"] = channel
 
-        # Thử mở trình duyệt (tự động thử lại 3 lần nếu có độ trễ giải phóng file lock)
-        for attempt in range(3):
-            try:
-                self.context = self.playwright.chromium.launch_persistent_context(**launch_kwargs)
-                break
-            except Exception as e:
-                if attempt == 2:
-                    raise e
-                time.sleep(2.0)
-
-
-        if len(self.context.pages) > 0:
-            self.page = self.context.pages[0]
-            for p in self.context.pages[1:]:
+        try:
+            # Chrome còn mở profile này thì lần kiểm tra có thể thất bại.
+            for attempt in range(3):
                 try:
-                    p.close()
+                    self.context = self.playwright.chromium.launch_persistent_context(**launch_kwargs)
+                    break
                 except Exception:
-                    pass
-        else:
-            self.page = self.context.new_page()
+                    if attempt == 2:
+                        raise
+                    time.sleep(2.0)
 
-        # Stealth evasion
-        self.page.add_init_script("""
-            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-            window.chrome = { runtime: {} };
-        """)
-        return self.page
+            if self.context.pages:
+                self.page = self.context.pages[0]
+                for page in self.context.pages[1:]:
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
+            else:
+                self.page = self.context.new_page()
+
+            self.page.add_init_script("""
+                Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+                window.chrome = { runtime: {} };
+            """)
+            return self.page
+        except Exception:
+            self.close()
+            raise
 
     def close(self):
         """Đóng an toàn trình duyệt Threads"""

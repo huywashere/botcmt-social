@@ -1,6 +1,7 @@
 import os
 import sys
 import ctypes
+import traceback
 
 # Khắc phục lỗi khi chạy ngầm qua pythonw.exe (tránh lỗi sys.stdout và sys.stderr là None)
 if sys.stdout is None:
@@ -18,6 +19,8 @@ import webbrowser
 import webview
 import threading
 from datetime import datetime, timedelta
+from core.paths import DATA_ROOT, RESOURCE_ROOT
+from core.single_instance import run_single_instance
 from core.db import (
     init_db, get_setting, set_setting, get_all_settings,
     get_recent_logs, log_comment, add_target_url, export_logs_to_csv,
@@ -144,6 +147,7 @@ class DesktopAPI:
             "accounts": [{**row,
                           "is_running": self._ensure_threads_worker(row["id"]).is_running,
                           "scan_running": self._ensure_threads_worker(row["id"]).scan_running,
+                          "login_checked": row["id"] in self.threads_login_checked,
                           "checkpoint_hold": get_checkpoint_hold(threads_account_key(row["id"]))}
                          for row in list_threads_accounts()],
         }
@@ -362,27 +366,37 @@ class DesktopAPI:
         """Mở cửa sổ Chrome thật với User Data riêng biệt cho Threads để đăng nhập"""
         if self.threads_worker.is_running or self.threads_worker.scan_running:
             return {"success": False, "message": "Dừng tài khoản Threads này trước khi mở đăng nhập"}
-        engine = ThreadsEngine(headless=False, account_id=self.selected_threads_account)
-        engine.open_for_login()
+        account_id = self.selected_threads_account
+        label = threads_account(account_id)["label"]
+        engine = ThreadsEngine(headless=False, account_id=account_id)
+        try:
+            engine.open_for_login()
+        except Exception as exc:
+            return {"success": False, "message": f"Không mở được Chrome cho {label}: {exc}"}
+        self.threads_login_checked.discard(account_id)
         self.threads_status_by_account[self.selected_threads_account] = "Đang mở trình duyệt Chrome đăng nhập Threads..."
-        return {"success": True, "message": "Đã mở trình duyệt đăng nhập tài khoản đã chọn"}
+        return {"success": True, "message": f"Đã mở Chrome cho {label}. Đăng nhập rồi đóng cửa sổ Chrome trước khi kiểm tra."}
 
     def check_threads_login_status(self):
         account_id = self.selected_threads_account
+        label = threads_account(account_id)["label"]
         engine = ThreadsEngine(headless=True, account_id=account_id)
+        message = f"{label}: chưa đăng nhập"
         try:
             is_logged = engine.check_is_logged_in()
-        except Exception:
+        except Exception as exc:
             is_logged = False
+            message = f"{label}: chưa kiểm tra được ({exc}). Hãy đóng Chrome đăng nhập rồi thử lại."
         finally:
             engine.close()
         if is_logged:
+            message = f"{label}: đã đăng nhập"
             clear_checkpoint_hold(threads_account_key(account_id))
             self.threads_status_by_account[account_id] = "Đã xác nhận phiên Threads. Có thể tiếp tục."
             self.threads_login_checked.add(account_id)
         else:
             self.threads_login_checked.discard(account_id)
-        return {"is_logged_in": is_logged}
+        return {"is_logged_in": is_logged, "account_id": account_id, "message": message}
 
     def scan_threads_test(self):
         if self.composer_check_running:
@@ -929,7 +943,7 @@ class DesktopAPI:
         success = resolve_approval(queue_id, bool(was_sent))
         return {"success": success, "message": "Đã cập nhật kết quả kiểm tra" if success else "Đề xuất không còn cần kiểm tra"}
 
-def main():
+def _run_main():
     if sys.platform == "win32":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Flexphim.SocialCommentBot")
 
@@ -940,7 +954,7 @@ def main():
     api = DesktopAPI()
 
     # 3. Đường dẫn giao diện HTML
-    web_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "index.html")
+    web_dir = str(RESOURCE_ROOT / "web" / "index.html")
 
     # 4. Tạo cửa sổ Desktop ứng dụng
     window = webview.create_window(
@@ -954,8 +968,19 @@ def main():
     )
 
     # 5. Khởi động GUI với Edge Chromium (WebView2)
-    icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "assets", "bot-logo.ico")
+    icon_path = str(RESOURCE_ROOT / "web" / "assets" / "bot-logo.ico")
     webview.start(debug=False, icon=icon_path)
 
+def main():
+    return run_single_instance("Social Comment Bot", _run_main)
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        log_path = DATA_ROOT / "bot_startup_error.log"
+        log_path.write_text(traceback.format_exc(), encoding="utf-8")
+        if sys.platform == "win32":
+            ctypes.windll.user32.MessageBoxW(None, f"Không mở được bot. Xem lỗi tại:\n{log_path}", "Lỗi khởi động bot", 0x10)
+        else:
+            raise

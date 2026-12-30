@@ -10,8 +10,9 @@ from core.db import get_setting, log_comment, is_post_already_commented, claim_s
 from core.ai_engine import is_vietnamese_text, is_blocked_post, is_movie_related
 from core.guardrails import valid_post_url, checkpoint_reason, confirm_comment_visible, normalize_image_paths
 from core.comment_image import attach_comment_image
+from core.paths import DATA_ROOT
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "user_data")
+DATA_DIR = str(DATA_ROOT / "user_data")
 os.makedirs(DATA_DIR, exist_ok=True)
 
 class BrowserEngine:

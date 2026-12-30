@@ -21,6 +21,7 @@ from core.db import (
 )
 from core.guardrails import is_checkpoint_message
 from core.publish_images import remove_generated_images
+from core.paths import DATA_ROOT
 from core.threads_engine import ThreadsEngine
 from core.threads_publisher import _film_url
 from core.x_engine import XEngine
@@ -88,7 +89,7 @@ def select_hot_film(platforms):
                         "() => document.querySelectorAll('main img').forEach(img => {"
                         "if (img.naturalWidth > 0) img.style.setProperty('opacity', '1', 'important')})"
                     )
-                    image_dir = Path(os.path.dirname(os.path.dirname(__file__))) / "social_post_images"
+                    image_dir = DATA_ROOT / "social_post_images"
                     image_dir.mkdir(exist_ok=True)
                     capture_id = uuid.uuid4().hex[:12]
                     image_path = image_dir / f"hot-{slug}-{capture_id}-pc.webp"
