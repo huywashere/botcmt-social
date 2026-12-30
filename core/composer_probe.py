@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from core.browser_engine import BrowserEngine
-from core.db import get_fanpages, get_selected_fanpage
+from core.db import get_fanpages, get_selected_fanpage, valid_hot_platform
 from core.comment_image import selected_comment_image
 from core.guardrails import valid_post_url
 from core.threads_engine import ThreadsEngine
@@ -17,7 +17,7 @@ PLATFORMS = {"facebook", "threads", "x"}
 
 def check_composers(platforms):
     selected = tuple(dict.fromkeys(platforms))
-    if not selected or any(platform not in PLATFORMS for platform in selected):
+    if not selected or any(not valid_hot_platform(platform) for platform in selected):
         return {"success": False, "message": "Nền tảng không hợp lệ", "results": {}}
     results = {}
     with tempfile.TemporaryDirectory(prefix="flexphim-composer-check-") as directory:
@@ -27,7 +27,9 @@ def check_composers(platforms):
             Image.new("RGB", size, "#345678").save(path, format="WEBP", quality=85)
             images.append(str(path))
         for platform in selected:
-            engine = {"facebook": BrowserEngine, "threads": ThreadsEngine, "x": XEngine}[platform](headless=True)
+            engine = (ThreadsEngine(headless=True, account_id=platform.split(":", 1)[1])
+                      if platform.startswith("threads:") else
+                      {"facebook": BrowserEngine, "threads": ThreadsEngine, "x": XEngine}[platform](headless=True))
             try:
                 if not engine.check_is_logged_in():
                     results[platform] = {"success": False, "message": "Chưa đăng nhập hoặc đang cần xác minh"}

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from core.db import (
     claim_auto_hot_post_run, finish_auto_hot_post_run, get_setting,
     recent_auto_hot_post_runs, set_setting, valid_hot_platform, threads_account,
-    has_unresolved_hot_batch,
+    has_unresolved_hot_batch, get_checkpoint_hold,
 )
 
 PLATFORMS = ("facebook", "threads", "x")
@@ -32,10 +32,13 @@ class AutoHotPostScheduler:
             self._ensure_thread()
 
     def state(self):
+        platforms = get_setting("auto_hot_post_platforms", "facebook,threads,x").split(",")
+        blocked = [p for p in platforms if get_checkpoint_hold(p)]
         return {
             "enabled": get_setting("auto_hot_post_enabled", "0") == "1",
             "time": get_setting("auto_hot_post_time", "19:00"),
-            "platforms": get_setting("auto_hot_post_platforms", "facebook,threads,x").split(","),
+            "platforms": platforms,
+            "blocked": blocked,
             "next_date": get_setting("auto_hot_post_next_date", ""),
             "running": self.running,
             "message": self.message,
@@ -51,6 +54,9 @@ class AutoHotPostScheduler:
             return {"success": False, "message": "Giờ đăng phải có dạng HH:MM"}
         if not get_setting("gemini_api_key", "").strip():
             return {"success": False, "message": "Cần Gemini API key để viết caption"}
+        blocked = [p for p in platforms if get_checkpoint_hold(p)]
+        if blocked:
+            return {"success": False, "message": "Cần xác minh đăng nhập trước khi bật lịch: " + ", ".join(blocked)}
         if has_unresolved_hot_batch():
             return {"success": False, "message": "Có lượt đăng phim hot chưa xác nhận; hãy kiểm tra và xử lý trước khi bật lịch"}
         with self.lock:

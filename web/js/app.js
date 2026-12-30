@@ -1,5 +1,5 @@
 // Global State
-let currentTab = 'newsfeed';
+let currentTab = 'dashboard';
 let selectedPost = null;
 let currentLogs = [];
 let selectedThreadsPost = null;
@@ -110,6 +110,29 @@ function showToast(msg, isError = false) {
   toast.classList.remove('hidden', 'border-brand-500', 'border-red-500');
   toast.classList.add(isError ? 'border-red-500' : 'border-brand-500');
   setTimeout(() => toast.classList.add('hidden'), 3500);
+}
+
+function renderOperationalStatus(info) {
+  if (!info) return;
+  for (const [id, value] of Object.entries({
+    overviewFacebook: info.facebook,
+    overviewThreads: info.threads,
+    overviewX: info.x,
+    statFacebookStatus: info.facebook,
+    statGeminiStatus: info.gemini,
+    statPageName: info.page_name || 'Chưa chọn Page',
+  })) {
+    const element = document.getElementById(id);
+    if (element) element.textContent = value || 'Chưa có trạng thái';
+  }
+  const schedule = info.schedule || {};
+  const blocked = schedule.blocked || [];
+  const element = document.getElementById('overviewSchedule');
+  if (element) element.textContent = schedule.enabled
+    ? blocked.length
+      ? `Lịch đã bật nhưng ${blocked.join(', ')} cần xác minh. Hãy xử lý trước ${schedule.time}; bot sẽ không đăng trên các tài khoản này khi còn bị giữ.`
+      : `Đã hẹn ${schedule.next_date} lúc ${schedule.time}. Bot chưa đăng ngay; chọn “Đăng 1 lượt” nếu muốn chạy thủ công.`
+    : 'Lịch đang tắt. Mở tab Threads để chọn nền tảng, tài khoản và giờ đăng.';
 }
 
 // Load initial configuration
@@ -707,6 +730,7 @@ async function pollBackendState() {
       if (document.getElementById('statTodayCount')) {
         document.getElementById('statTodayCount').innerText = state.today_count || '0';
       }
+      renderOperationalStatus(state.operational_status);
     }
   } catch (err) {
     console.error("Lỗi polling state:", err);
@@ -790,10 +814,7 @@ async function loadThreadsAccounts() {
     picker.value = result.selected;
   }
   const defaultPublisher = document.getElementById('btnThreadsPublishFilm');
-  if (defaultPublisher) {
-    defaultPublisher.disabled = result.selected !== 'default';
-    defaultPublisher.title = result.selected === 'default' ? '' : 'Chức năng đăng phim dùng tài khoản Threads mặc định';
-  }
+  if (defaultPublisher) defaultPublisher.title = 'Dùng tài khoản Threads đang chọn và ảnh chụp PC/mobile từ FlexPhim';
   const status = document.getElementById('threadsAccountsStatus');
   if (status) status.innerHTML = threadsAccounts.map(account => {
     const state = account.checkpoint_hold ? 'Cần xác minh' : account.is_running ? 'Đang chạy' : account.scan_running ? 'Đang quét' : 'Đang dừng';
@@ -939,11 +960,7 @@ async function publishThreadsFilmOnce() {
 }
 
 async function publishHotFilmOnce() {
-  const platforms = [
-    ['hotPostFacebook', 'facebook'],
-    ['hotPostThreads', 'threads'],
-    ['hotPostX', 'x'],
-  ].filter(([id]) => document.getElementById(id)?.checked).map(([, name]) => name);
+  const platforms = selectedHotPlatforms();
   if (!platforms.length) {
     showToast('Hãy chọn ít nhất một nền tảng', true);
     return;
@@ -957,6 +974,40 @@ async function publishHotFilmOnce() {
     showToast('Không thể bắt đầu đăng phim hot', true);
   } finally {
     if (button) button.disabled = false;
+  }
+}
+
+function selectedHotPlatforms() {
+  const platforms = [
+    ['hotPostFacebook', 'facebook'],
+    ['hotPostX', 'x'],
+  ].filter(([id]) => document.getElementById(id)?.checked).map(([, name]) => name);
+  if (document.getElementById('hotPostThreads')?.checked) {
+    const selected = document.getElementById('threadsAccountSelect')?.value || 'default';
+    platforms.push(selected === 'default' ? 'threads' : `threads:${selected}`);
+  }
+  return platforms;
+}
+
+async function previewHotFilm() {
+  const selected = document.getElementById('threadsAccountSelect')?.value || 'default';
+  const platform = selected === 'default' ? 'threads' : `threads:${selected}`;
+  const button = document.getElementById('btnHotFilmPreview');
+  if (button) { button.disabled = true; button.innerText = 'Đang chụp phim hot...'; }
+  try {
+    const result = await window.pywebview.api.preview_hot_film_post([platform]);
+    if (result.pc_image && result.mobile_image) {
+      document.getElementById('hotFilmPreviewTitle').textContent = result.title || '';
+      document.getElementById('hotFilmPreviewCaption').textContent = result.caption || 'AI chưa tạo được caption; hãy kiểm tra khóa Gemini.';
+      document.getElementById('hotFilmPreviewPc').src = result.pc_image;
+      document.getElementById('hotFilmPreviewMobile').src = result.mobile_image;
+      document.getElementById('hotFilmPreview').classList.remove('hidden');
+    }
+    showToast(result.message || 'Không chụp được phim', !result.success);
+  } catch (error) {
+    showToast('Không chụp được phim hot: ' + error, true);
+  } finally {
+    if (button) { button.disabled = false; button.innerText = 'Chụp thử PC/mobile · không đăng'; }
   }
 }
 
@@ -982,9 +1033,7 @@ async function stopAutoHotPosts() {
 }
 
 async function checkSelectedComposers() {
-  const platforms = [
-    ['hotPostFacebook', 'facebook'], ['hotPostThreads', 'threads'], ['hotPostX', 'x'],
-  ].filter(([id]) => document.getElementById(id)?.checked).map(([, name]) => name);
+  const platforms = selectedHotPlatforms();
   if (!platforms.length) return showToast('Hãy chọn ít nhất một nền tảng', true);
   const result = await window.pywebview.api.start_composer_check(platforms);
   showToast(result.message, !result.success);
@@ -1124,15 +1173,17 @@ async function pollThreadsBackendState() {
       }
       const publishButton = document.getElementById('btnThreadsPublishFilm');
       if (publishButton) {
-        publishButton.disabled = !!state.publish_running || !!state.is_auto_running || !!state.checkpoint_hold;
-        publishButton.innerText = state.publish_running ? 'Đang tạo & đăng...' : 'Đăng 1 phim mới lên Threads';
+        publishButton.disabled = !!state.hot_publish_running || !!state.is_auto_running || !!state.checkpoint_hold;
+        publishButton.innerText = state.hot_publish_running ? 'Đang chụp & đăng...' : 'Chụp phim & đăng Threads';
       }
       const publishInfo = document.getElementById('threadsPublishInfo');
       if (publishInfo) {
-        const latest = (state.published_posts || [])[0];
-        publishInfo.innerText = state.publish_status || (latest
+        const selected = document.getElementById('threadsAccountSelect')?.value || 'default';
+        const platform = selected === 'default' ? 'threads' : `threads:${selected}`;
+        const latest = (state.hot_published_posts || []).find(row => row.platform === platform);
+        publishInfo.innerText = state.hot_publish_status || (latest
           ? `${latest.film_title}: ${latest.status}${latest.post_url ? ' · ' + latest.post_url : ''}${latest.error_message ? ' · ' + latest.error_message : ''}`
-          : 'Chỉ đăng khi bạn bấm nút. Bot chọn phim có mô tả và ảnh cảnh phim trên FlexPhim, viết caption rồi đăng một bài Threads.');
+          : 'Tài khoản đang chọn sẽ dùng ảnh chụp PC/mobile và caption từ mô tả phim. Bấm “Chụp thử” để xem trước mà không đăng.');
       }
       const hotButton = document.getElementById('btnHotFilmPublish');
       if (hotButton) {
@@ -1163,7 +1214,8 @@ async function pollThreadsBackendState() {
       }
       if (scheduleInfo) {
         const latest = (schedule.runs || [])[0];
-        scheduleInfo.innerText = (schedule.enabled ? `Lịch đang bật · ${schedule.time} · lượt kế tiếp ${schedule.next_date || 'chưa xác định'} · ${(schedule.platforms || []).join(', ')}` : 'Lịch tự đăng đang tắt.')
+        scheduleInfo.innerText = (schedule.enabled ? `Đã hẹn ${schedule.next_date || 'chưa xác định'} lúc ${schedule.time}; chưa đăng ngay · ${(schedule.platforms || []).join(', ')}` : 'Lịch tự đăng đang tắt.')
+          + ((schedule.blocked || []).length ? ` · CẦN XÁC MINH: ${schedule.blocked.join(', ')}; lịch không thể đăng khi còn bị giữ` : '')
           + (schedule.message ? ` · ${schedule.message}` : '')
           + (latest ? ` · Lượt ${latest.run_date}: ${latest.status}${latest.batch_id ? ' · mã ' + latest.batch_id : ''}` : '');
       }

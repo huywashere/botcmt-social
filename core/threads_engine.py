@@ -541,8 +541,13 @@ class ThreadsEngine:
             if caption not in editor.inner_text():
                 return False, "Caption chưa được nhập vào trình soạn Threads", ""
             post_button = dialog.get_by_role("button", name="Đăng", exact=True)
-            if not post_button.is_enabled():
-                return False, "Nút đăng Threads chưa sẵn sàng", ""
+            try:
+                post_button.wait_for(state="visible", timeout=7000)
+                ready = post_button.is_enabled(timeout=3000)
+            except Exception:
+                return False, "Không thấy nút Đăng trong khung soạn Threads; kiểm tra phiên đăng nhập và khung soạn", ""
+            if not ready:
+                return False, "Nút Đăng Threads chưa sẵn sàng; kiểm tra ảnh và caption", ""
             if dry_run:
                 return True, "Đã kiểm tra khung soạn Threads và ảnh xem trước; chưa đăng", ""
             # The click can submit even if navigation times out. Never click twice.

@@ -6,10 +6,16 @@ from unittest.mock import patch
 from PIL import Image
 
 from core import db
-from core.hot_film_publisher import publish_hot_film, resume_hot_film, resolve_hot_film_platform, _save_webp, _engine
+from core.hot_film_publisher import publish_hot_film, preview_hot_film, resume_hot_film, resolve_hot_film_platform, _save_webp, _engine, valid_facebook_page_url
 
 
 class HotFilmPublisherTests(unittest.TestCase):
+    def test_facebook_page_requires_real_path_or_id(self):
+        self.assertFalse(valid_facebook_page_url("https://www.facebook.com"))
+        self.assertFalse(valid_facebook_page_url("https://www.facebook.com/profile.php"))
+        self.assertTrue(valid_facebook_page_url("https://www.facebook.com/profile.php?id=12345"))
+        self.assertTrue(valid_facebook_page_url("https://www.facebook.com/flexphim"))
+
     def test_screenshot_is_saved_as_webp(self):
         image = Image.effect_noise((1280, 900), 30).convert("RGB")
         buffer = BytesIO()
@@ -20,6 +26,24 @@ class HotFilmPublisherTests(unittest.TestCase):
             self.assertTrue(_save_webp(png, destination))
             self.assertEqual(destination.read_bytes()[8:12], b"WEBP")
             self.assertFalse(_save_webp(b"not a screenshot", destination))
+
+    def test_preview_returns_images_and_never_publishes(self):
+        pc = Path(self.temp.name) / "pc.webp"
+        mobile = Path(self.temp.name) / "mobile.webp"
+        pc.write_bytes(b"pc-image")
+        mobile.write_bytes(b"mobile-image")
+        film = {"url": "https://flexphim.top/film/preview", "title": "Preview",
+                "description": "A description of the film", "image_path": str(pc), "mobile_image_path": str(mobile)}
+        with patch("core.hot_film_publisher.select_hot_film", return_value=film), patch(
+            "core.hot_film_publisher._caption", return_value="Preview caption"
+        ), patch("core.hot_film_publisher.remove_generated_images", return_value=[]) as cleanup, patch(
+            "core.hot_film_publisher._publish_batch", side_effect=AssertionError("must not publish")
+        ):
+            result = preview_hot_film(["threads"])
+        self.assertTrue(result["success"])
+        self.assertTrue(result["pc_image"].startswith("data:image/webp;base64,"))
+        self.assertTrue(result["mobile_image"].startswith("data:image/webp;base64,"))
+        cleanup.assert_called_once()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -95,6 +119,15 @@ class HotFilmPublisherTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertEqual(FakeEngine.calls, ["threads", second])
         self.assertEqual({row["platform"] for row in db.hot_batch_rows(result["batch_id"])}, {"threads", second})
+
+    def test_threads_one_shot_uses_capture_pipeline_for_selected_account(self):
+        from main import DesktopAPI
+        account_id = db.add_threads_account("Tài khoản phim")
+        api = DesktopAPI.__new__(DesktopAPI)
+        api.selected_threads_account = account_id
+        with patch.object(DesktopAPI, "start_hot_film_post", return_value={"success": True}) as start:
+            self.assertTrue(api.publish_threads_from_flexphim()["success"])
+        start.assert_called_once_with(["threads:" + account_id])
 
     def test_checkpoint_stops_remaining_platforms(self):
         film = {"url": "https://flexphim.top/film/hot-film", "title": "Hot Film", "description": "A long movie description", "image_path": "pc.png", "mobile_image_path": "mobile.png", "views": 50}

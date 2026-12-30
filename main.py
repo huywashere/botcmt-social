@@ -26,7 +26,7 @@ from core.db import (
     count_sent_comments, recent_sent_comments, resolve_comment_review,
     is_post_already_commented, is_threads_post_already_commented, is_x_post_already_commented,
     get_checkpoint_hold, set_checkpoint_hold, clear_checkpoint_hold, recent_threads_posts, recent_hot_posts,
-    hot_batch_rows, list_threads_accounts, add_threads_account, threads_account,
+    hot_batch_rows, list_threads_accounts, add_threads_account, threads_account, valid_hot_platform,
     threads_account_key
 )
 from core.guardrails import valid_post_url, comment_quality_error, is_checkpoint_message
@@ -35,8 +35,7 @@ from core.browser_engine import BrowserEngine
 from core.bot_worker import BotWorker
 from core.threads_engine import ThreadsEngine
 from core.threads_worker import ThreadsWorker
-from core.threads_publisher import publish_one_threads_post
-from core.hot_film_publisher import publish_hot_film, resume_hot_film, resolve_hot_film_platform
+from core.hot_film_publisher import publish_hot_film, preview_hot_film, resume_hot_film, resolve_hot_film_platform, valid_facebook_page_url
 from core.auto_hot_post import AutoHotPostScheduler
 from core.comment_image import save_comment_image, selected_comment_image, comment_image_info, clear_comment_image
 from core.composer_probe import check_composers, check_comment_composer
@@ -77,7 +76,36 @@ class DesktopAPI:
         self.x_countdown_text = ""
         self.x_worker = XWorker(ui_callback=self._on_x_worker_event)
         self._approval_lock = threading.Lock()
+        self.login_checked = {"facebook": False, "x": False}
+        self.threads_login_checked = set()
         self.auto_hot_post = AutoHotPostScheduler(self._publish_auto_hot_post, self._can_auto_hot_post)
+
+    @staticmethod
+    def _ui_rows(rows):
+        """Keep old Playwright traces in SQLite without flooding the UI."""
+        return [{**row, "error_message": (row.get("error_message") or "").split("\n", 1)[0][:220]} for row in rows]
+
+    def get_operational_status(self):
+        page_name = get_selected_fanpage()
+        page = next((row for row in get_fanpages() if row["page_name"] == page_name), None)
+        page_ok = bool(page and valid_facebook_page_url(page.get("page_url")))
+        threads_key = threads_account_key(self.selected_threads_account)
+        threads_label = threads_account(self.selected_threads_account)["label"]
+        holds = {key: get_checkpoint_hold(key) for key in ("facebook", "x")}
+        holds["threads"] = get_checkpoint_hold(threads_key)
+        schedule = self.auto_hot_post.state()
+        return {
+            "gemini": "Đã lưu khóa AI" if get_setting("gemini_api_key", "").strip() else "Cần nhập Gemini API key",
+            "facebook": "Cần xác minh Facebook" if holds["facebook"] else
+                        ("Cần chọn Fanpage có URL hợp lệ" if not page_ok else
+                         ("Đã kiểm tra phiên" if self.login_checked["facebook"] else "Cần kiểm tra đăng nhập")),
+            "threads": (threads_label + ": " + ("Cần xác minh" if holds["threads"] else
+                        ("Đã kiểm tra phiên" if self.selected_threads_account in self.threads_login_checked else "Cần kiểm tra đăng nhập"))),
+            "x": "Cần xác minh X" if holds["x"] else
+                 ("Đã kiểm tra phiên" if self.login_checked["x"] else "Cần kiểm tra đăng nhập"),
+            "schedule": schedule,
+            "page_name": page_name,
+        }
 
     def _on_worker_event(self, event_type, data):
         if event_type == "status":
@@ -225,6 +253,7 @@ class DesktopAPI:
         if is_logged:
             clear_checkpoint_hold("facebook")
             self.live_status = "Đã xác nhận phiên Facebook. Có thể tiếp tục."
+        self.login_checked["facebook"] = bool(is_logged)
         return {"is_logged_in": is_logged}
 
     def scan_test(self):
@@ -271,7 +300,8 @@ class DesktopAPI:
             "live_status": f"Tạm dừng Facebook: {hold['reason']}. Đăng nhập rồi bấm Kiểm tra đăng nhập." if hold else self.live_status,
             "checkpoint_hold": hold,
             "countdown": self.countdown_text,
-            "logs": logs,
+            "logs": self._ui_rows(logs),
+            "operational_status": self.get_operational_status(),
             "today_count": today_count
         }
 
@@ -340,6 +370,9 @@ class DesktopAPI:
         if is_logged:
             clear_checkpoint_hold(threads_account_key(account_id))
             self.threads_status_by_account[account_id] = "Đã xác nhận phiên Threads. Có thể tiếp tục."
+            self.threads_login_checked.add(account_id)
+        else:
+            self.threads_login_checked.discard(account_id)
         return {"is_logged_in": is_logged}
 
     def scan_threads_test(self):
@@ -373,29 +406,8 @@ class DesktopAPI:
         return {"success": True, "message": "Đang dừng các tài khoản Threads"}
 
     def publish_threads_from_flexphim(self):
-        if self.selected_threads_account != "default":
-            return {"success": False, "message": "Đăng phim tự động hiện chỉ dùng tài khoản Threads mặc định"}
-        with self.threads_publish_lock:
-            if self.threads_publish_running or self.hot_publish_running or self.composer_check_running or self.threads_worker.is_running or self.threads_worker.scan_running:
-                return {"success": False, "message": "Threads đang có tác vụ khác chạy"}
-            if get_checkpoint_hold(threads_account_key(self.selected_threads_account)):
-                return {"success": False, "message": "Threads đang tạm dừng để xác minh đăng nhập"}
-            if not get_setting("gemini_api_key", "").strip():
-                return {"success": False, "message": "Cần Gemini API key để viết caption"}
-            self.threads_publish_running = True
-            self.threads_publish_status = "Đang chọn phim và ảnh từ FlexPhim..."
-
-        def job():
-            try:
-                result = publish_one_threads_post()
-                self.threads_publish_status = result.get("message", "Đã hoàn tất")
-            except Exception as exc:
-                self.threads_publish_status = f"Không thể đăng: {exc}"
-            finally:
-                self.threads_publish_running = False
-
-        threading.Thread(target=job, daemon=True).start()
-        return {"success": True, "message": "Đã bắt đầu tạo và đăng một bài Threads"}
+        platform = "threads" if self.selected_threads_account == "default" else threads_account_key(self.selected_threads_account)
+        return self.start_hot_film_post([platform])
 
     def stop_threads_auto(self):
         self.threads_worker.stop()
@@ -417,15 +429,15 @@ class DesktopAPI:
             "checkpoint_hold": hold,
             "publish_running": self.threads_publish_running,
             "publish_status": self.threads_publish_status,
-            "published_posts": recent_threads_posts(5),
+            "published_posts": self._ui_rows(recent_threads_posts(5)),
             "hot_publish_running": self.hot_publish_running,
             "hot_publish_status": self.hot_publish_status,
-            "hot_published_posts": recent_hot_posts(40),
+            "hot_published_posts": self._ui_rows(recent_hot_posts(40)),
             "auto_hot_post": self.auto_hot_post.state(),
             "composer_check_running": self.composer_check_running,
             "composer_check_status": self.composer_check_status,
             "countdown": self.threads_countdown_by_account.get(account_id, ""),
-            "logs": logs,
+            "logs": self._ui_rows(logs),
             "today_count": today_count
         }
 
@@ -453,6 +465,11 @@ class DesktopAPI:
             self.hot_publish_running = False
 
     def start_auto_hot_posts(self, platforms, time_text):
+        if isinstance(platforms, list) and "facebook" in platforms:
+            selected = get_selected_fanpage()
+            page = next((row for row in get_fanpages() if row["page_name"] == selected), None)
+            if not page or not valid_facebook_page_url(page.get("page_url")):
+                return {"success": False, "message": "Facebook Page chưa có URL hợp lệ; vào Tài khoản & Page để chọn lại"}
         return self.auto_hot_post.start(platforms, time_text)
 
     def stop_auto_hot_posts(self):
@@ -460,14 +477,14 @@ class DesktopAPI:
 
     def start_hot_film_post(self, platforms):
         selected = tuple(dict.fromkeys(platforms)) if isinstance(platforms, list) else ()
-        if not selected or any(platform not in {"facebook", "threads", "x"} for platform in selected):
+        if not selected or any(not valid_hot_platform(platform) for platform in selected):
             return {"success": False, "message": "Hãy chọn ít nhất một nền tảng hợp lệ"}
         with self.hot_publish_lock:
-            if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
-                return {"success": False, "message": "Đang có lượt đăng phim khác"}
-            running = {"facebook": self.worker, "threads": self._ensure_threads_worker("default"), "x": self.x_worker}
-            if any(running[platform].is_running or getattr(running[platform], "scan_running", False) for platform in selected):
-                return {"success": False, "message": "Hãy dừng bot bình luận trên các nền tảng đã chọn"}
+            if not self._can_auto_hot_post(selected):
+                return {"success": False, "message": "Đang có tác vụ khác; hãy dừng bot bình luận trên tài khoản đã chọn"}
+            held = [platform for platform in selected if get_checkpoint_hold(platform)]
+            if held:
+                return {"success": False, "message": "Cần xác minh đăng nhập trước khi đăng: " + ", ".join(held)}
             if not get_setting("gemini_api_key", "").strip():
                 return {"success": False, "message": "Cần Gemini API key để viết caption"}
             self.hot_publish_running = True
@@ -486,6 +503,21 @@ class DesktopAPI:
         threading.Thread(target=job, daemon=True).start()
         return {"success": True, "message": "Đã bắt đầu xử lý một phim hot cho các nền tảng đã chọn"}
 
+    def preview_hot_film_post(self, platforms):
+        selected = tuple(dict.fromkeys(platforms)) if isinstance(platforms, list) else ()
+        if not selected or any(not valid_hot_platform(platform) for platform in selected):
+            return {"success": False, "message": "Hãy chọn ít nhất một nền tảng hợp lệ"}
+        with self.hot_publish_lock:
+            if self.hot_publish_running or self.composer_check_running or self.threads_publish_running:
+                return {"success": False, "message": "Đang có tác vụ đăng hoặc kiểm tra khác"}
+            self.composer_check_running = True
+        try:
+            return preview_hot_film(selected)
+        except Exception as exc:
+            return {"success": False, "message": "Không chụp được phim hot: " + str(exc)}
+        finally:
+            self.composer_check_running = False
+
     def resume_hot_film_post(self, batch_id):
         rows = hot_batch_rows(batch_id)
         if not rows:
@@ -498,8 +530,7 @@ class DesktopAPI:
         with self.hot_publish_lock:
             if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
                 return {"success": False, "message": "Đang có lượt đăng phim khác"}
-            workers = {"facebook": self.worker, "threads": self._ensure_threads_worker("default"), "x": self.x_worker}
-            if any(workers[platform].is_running or getattr(workers[platform], "scan_running", False) for platform in pending):
+            if not self._can_auto_hot_post(pending):
                 return {"success": False, "message": "Hãy dừng bot bình luận ở nền tảng cần tiếp tục"}
             self.hot_publish_running = True
             self.hot_publish_status = "Đang tiếp tục lượt đăng còn thiếu..."
@@ -523,14 +554,11 @@ class DesktopAPI:
 
     def start_composer_check(self, platforms):
         selected = tuple(dict.fromkeys(platforms)) if isinstance(platforms, list) else ()
-        if not selected or any(platform not in {"facebook", "threads", "x"} for platform in selected):
+        if not selected or any(not valid_hot_platform(platform) for platform in selected):
             return {"success": False, "message": "Hãy chọn nền tảng hợp lệ"}
         with self.hot_publish_lock:
-            if self.hot_publish_running or self.threads_publish_running or self.composer_check_running:
-                return {"success": False, "message": "Đang có tác vụ đăng hoặc kiểm tra khác"}
-            workers = {"facebook": self.worker, "threads": self._ensure_threads_worker("default"), "x": self.x_worker}
-            if any(workers[platform].is_running or getattr(workers[platform], "scan_running", False) for platform in selected):
-                return {"success": False, "message": "Hãy dừng bot bình luận ở nền tảng cần kiểm tra"}
+            if not self._can_auto_hot_post(selected):
+                return {"success": False, "message": "Đang có tác vụ khác; hãy dừng bot bình luận ở tài khoản cần kiểm tra"}
             self.composer_check_running = True
             self.composer_check_status = "Đang kiểm tra khung soạn và ảnh WebP; sẽ không bấm đăng..."
 
@@ -644,6 +672,7 @@ class DesktopAPI:
         if is_logged:
             clear_checkpoint_hold("x")
             self.x_live_status = "Đã xác nhận phiên 𝕏. Có thể tiếp tục."
+        self.login_checked["x"] = bool(is_logged)
         return {"is_logged_in": is_logged}
 
     def scan_x_test(self):
@@ -678,7 +707,7 @@ class DesktopAPI:
             "live_status": f"Tạm dừng 𝕏: {hold['reason']}. Đăng nhập rồi bấm Kiểm tra đăng nhập." if hold else self.x_live_status,
             "checkpoint_hold": hold,
             "countdown": self.x_countdown_text,
-            "logs": logs,
+            "logs": self._ui_rows(logs),
             "today_count": today_count
         }
 

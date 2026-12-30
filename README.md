@@ -82,10 +82,10 @@ c:\bot-cmt fb\
 
 ### Đăng một bài Threads từ FlexPhim
 
-- Tab Threads cho phép thêm nhiều tài khoản. Chọn một tài khoản rồi bấm **Đăng nhập Threads**; mỗi tài khoản có profile trình duyệt, giới hạn ngày, thời gian nghỉ quét và trạng thái xác minh riêng. Bấm **Chạy tất cả** để chạy các worker đồng thời; mặc định worker chỉ tạo đề xuất chờ duyệt. Đóng cửa sổ Chrome đăng nhập của tài khoản đó trước khi quét. Nút đăng một bài Threads riêng dùng tài khoản mặc định; lịch đăng phim hot cho phép chọn nhiều tài khoản.
+- Tab Threads cho phép thêm nhiều tài khoản. Chọn một tài khoản rồi bấm **Đăng nhập Threads**; mỗi tài khoản có profile trình duyệt, giới hạn ngày, thời gian nghỉ quét và trạng thái xác minh riêng. Bấm **Chạy tất cả** để chạy các worker đồng thời; mặc định worker chỉ tạo đề xuất chờ duyệt. Đóng cửa sổ Chrome đăng nhập của tài khoản đó trước khi quét. Nút đăng một bài Threads dùng tài khoản đang chọn; lịch đăng phim hot cho phép chọn nhiều tài khoản.
 - Đăng nhập Threads, đóng cửa sổ Chrome đăng nhập và bấm **Kiểm tra đăng nhập**.
-- Trong tab Threads, bấm **Tạo & đăng 1 bài phim**. Mỗi lần bấm chỉ xử lý một phim; không tự đăng theo lịch.
-- Bot đọc danh sách phim công khai của FlexPhim, lấy mô tả và một ảnh cảnh phim trên trang, tạo caption bám mô tả rồi đăng bằng tài khoản Threads đang đăng nhập.
+- Trong tab Threads, bấm **Chụp phim & đăng Threads**. Mỗi lần bấm chỉ xử lý một phim bằng tài khoản đang chọn. Bấm **Chụp thử PC/mobile · không đăng** để xem hai ảnh WebP và caption trước khi dùng chức năng đăng.
+- Bot đọc bảng phim xem nhiều của FlexPhim, chụp trang chi tiết ở kích thước PC/mobile, viết caption bám mô tả rồi đưa cả hai ảnh vào khung soạn Threads.
 - Kết quả và phim đã chọn được lưu để tránh đăng trùng. Nếu kết quả đăng chưa xác nhận được, hãy kiểm tra trang cá nhân Threads; bot không tự gửi lại bài đó.
 
 ### Đăng phim đang hot lên Facebook Page, Threads và X

@@ -1,10 +1,12 @@
 """Publish a genuinely top-viewed FlexPhim film only after an explicit button press."""
 
+import base64
 import os
 from io import BytesIO
 import re
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse, parse_qs
 from PIL import Image
 
 from playwright.sync_api import sync_playwright
@@ -146,7 +148,21 @@ def select_hot_film(platforms):
 
 def _facebook_page():
     selected = get_selected_fanpage()
-    return next((page for page in get_fanpages() if page["page_name"] == selected and page.get("page_url")), None)
+    return next((page for page in get_fanpages() if page["page_name"] == selected and valid_facebook_page_url(page.get("page_url"))), None)
+
+
+def valid_facebook_page_url(url):
+    if not isinstance(url, str):
+        return False
+    parts = urlparse(url)
+    if parts.scheme != "https" or parts.hostname not in {"www.facebook.com", "facebook.com"}:
+        return False
+    path = parts.path.strip("/")
+    if not path:
+        return False
+    if path == "profile.php":
+        return any(value.isdigit() for value in parse_qs(parts.query).get("id", []))
+    return path not in {"home.php", "login", "checkpoint"}
 
 
 def _engine(platform):
@@ -167,7 +183,7 @@ def _preflight(platform):
             return f"{platform}: cần đăng nhập hoặc xác minh thủ công"
         if platform == "facebook":
             page = _facebook_page()
-            if not page or not page["page_url"].startswith("https://www.facebook.com/") or page["page_url"].rstrip("/") == "https://www.facebook.com":
+            if not page:
                 return "Facebook: cần quét và chọn Fanpage có URL hợp lệ"
             switched, message = engine.switch_to_fanpage(page["page_name"])
             if not switched:
@@ -266,6 +282,24 @@ def publish_hot_film(platforms):
                                 "social_post_images", r"hot-[a-z0-9-]+-(?:pc|mobile)\.webp")
         return {"success": False, "message": "Phim đã có trong lịch sử đăng; chưa gửi trùng"}
     return _publish_batch(batch_id)
+
+
+def preview_hot_film(platforms):
+    """Capture and compose a draft, then remove the temporary files without publishing."""
+    platforms = tuple(dict.fromkeys(platforms))
+    if not platforms or any(not valid_hot_platform(platform) for platform in platforms):
+        return {"success": False, "message": "Chọn ít nhất một nền tảng hợp lệ"}
+    film = select_hot_film(platforms)
+    paths = (film["image_path"], film["mobile_image_path"])
+    try:
+        caption = _caption(film["title"], film["description"], max_length=260)
+        images = ["data:image/webp;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii") for path in paths]
+        return {"success": bool(caption), "message": "Đã chụp trang phim và tạo caption; chưa đăng bài" if caption else
+                "Đã chụp trang phim nhưng AI chưa tạo được caption; chưa đăng bài",
+                "title": film["title"], "film_url": film["url"], "caption": caption,
+                "pc_image": images[0], "mobile_image": images[1]}
+    finally:
+        remove_generated_images(paths, "social_post_images", r"hot-[a-z0-9-]+-(?:pc|mobile)\.webp")
 
 
 def resume_hot_film(batch_id):

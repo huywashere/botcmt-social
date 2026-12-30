@@ -6,6 +6,30 @@ from core.composer_probe import check_composers, check_comment_composer
 
 
 class ComposerProbeTests(unittest.TestCase):
+    def test_selected_threads_profile_is_used_for_dry_run(self):
+        account_id = "a" * 32
+
+        class FakeThreads:
+            selected = None
+            dry_run = None
+            def __init__(self, headless=True, account_id="default"):
+                self.__class__.selected = account_id
+            def check_is_logged_in(self):
+                return True
+            def publish_post(self, caption, paths, dry_run=False):
+                self.__class__.dry_run = dry_run
+                return True, "Chưa đăng", ""
+            def close(self):
+                pass
+
+        with patch("core.composer_probe.valid_hot_platform", return_value=True), patch(
+            "core.composer_probe.ThreadsEngine", FakeThreads
+        ):
+            result = check_composers(("threads:" + account_id,))
+        self.assertTrue(result["success"])
+        self.assertEqual(FakeThreads.selected, account_id)
+        self.assertTrue(FakeThreads.dry_run)
+
     def test_post_and_comment_probes_use_dry_run(self):
         class FakeThreads:
             calls = []

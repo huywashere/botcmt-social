@@ -121,7 +121,7 @@
 
         <!-- Navigation Tabs -->
         <nav class="space-y-1">
-          <button onclick="switchTab('dashboard')" id="nav-dashboard" class="nav-btn w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white hover:bg-dark-hover transition">
+          <button onclick="switchTab('dashboard')" id="nav-dashboard" class="nav-btn active-nav w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-sm font-medium text-white bg-dark-hover border-l-4 border-brand-500 transition">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
             <span>Tổng quan</span>
           </button>
@@ -136,7 +136,7 @@
             <span>Duyệt bình luận</span>
           </button>
 
-          <button onclick="switchTab('newsfeed')" id="nav-newsfeed" class="nav-btn active-nav w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium text-white bg-dark-hover border-l-4 border-brand-500 transition">
+          <button onclick="switchTab('newsfeed')" id="nav-newsfeed" class="nav-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white hover:bg-dark-hover transition">
             <div class="flex items-center space-x-3">
               <svg class="w-4 h-4 text-brand-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"></path></svg>
               <span>Newsfeed FB</span>
@@ -192,7 +192,7 @@
     <main class="flex-1 flex flex-col overflow-hidden bg-dark-bg">
 
       <!-- ==================== TAB: NEWSFEED (CHÍNH THEO ẢNH MẪU) ==================== -->
-      <div id="tab-content-newsfeed" class="tab-pane flex-1 flex flex-col p-5 overflow-hidden space-y-4">
+      <div id="tab-content-newsfeed" class="tab-pane hidden flex-1 flex flex-col p-5 overflow-hidden space-y-4">
 
         <!-- Top bar of Newsfeed tab -->
         <div class="flex items-center justify-between">
@@ -439,7 +439,7 @@
               Cào thử - chưa gửi
             </button>
             <button id="btnThreadsPublishFilm" onclick="publishThreadsFilmOnce()" class="px-3 py-1.5 bg-[#1c3340] hover:bg-[#264759] text-sky-100 rounded-lg font-semibold transition whitespace-nowrap">
-              Đăng 1 phim mới lên Threads
+              Chụp phim & đăng Threads
             </button>
             <button id="btnThreadsAutoToggle" onclick="toggleThreadsAutoComment()" class="px-4 py-1.5 bg-[#76596d] hover:bg-[#89677d] text-white rounded-lg font-semibold transition whitespace-nowrap">
               Bật tự cào & bình luận
@@ -454,19 +454,25 @@
         </div>
 
         <div id="threadsPublishInfo" class="bg-[#121217] border border-dark-border rounded-xl px-3 py-2 text-xs text-slate-400">
-          Chỉ đăng khi bạn bấm nút. Bot chọn phim có mô tả và ảnh cảnh phim trên FlexPhim, viết caption rồi đăng một bài Threads.
+          Nút trên dùng tài khoản Threads đang chọn, tự chụp trang phim PC/mobile và tạo caption. Chỉ đăng khi bạn bấm nút.
         </div>
 
         <div class="bg-[#121217] border border-dark-border rounded-xl p-3 text-xs text-slate-300 space-y-2">
           <div class="flex flex-wrap items-center gap-3">
             <strong class="text-white">Đăng phim hot từ FlexPhim</strong>
-            <label class="flex items-center gap-1.5"><input id="hotPostFacebook" type="checkbox" checked> Facebook Page</label>
-            <label class="flex items-center gap-1.5"><input id="hotPostThreads" type="checkbox" checked> Threads mặc định</label>
-            <label class="flex items-center gap-1.5"><input id="hotPostX" type="checkbox" checked> X</label>
+            <label class="flex items-center gap-1.5"><input id="hotPostFacebook" type="checkbox"> Facebook Page</label>
+            <label class="flex items-center gap-1.5"><input id="hotPostThreads" type="checkbox" checked> Threads đang chọn</label>
+            <label class="flex items-center gap-1.5"><input id="hotPostX" type="checkbox"> X</label>
             <button id="btnHotFilmPublish" onclick="publishHotFilmOnce()" class="px-3 py-1.5 bg-[#274054] hover:bg-[#35566f] text-white rounded-md font-semibold">Chọn phim hot & đăng 1 lượt</button>
+            <button id="btnHotFilmPreview" onclick="previewHotFilm()" class="px-3 py-1.5 bg-[#375a49] hover:bg-[#44715a] text-white rounded-md font-semibold">Chụp thử PC/mobile · không đăng</button>
             <button id="btnComposerCheck" onclick="checkSelectedComposers()" class="px-3 py-1.5 bg-[#22222d] border border-dark-border text-slate-200 rounded-md font-semibold">Kiểm tra khung soạn, không đăng</button>
           </div>
           <div class="text-slate-400">Bot dùng bảng phim xem nhiều của FlexPhim, chụp 2 ảnh trang phim (PC và mobile) dạng WebP rồi viết caption bám nội dung phim.</div>
+          <div id="hotFilmPreview" class="hidden rounded-lg border border-dark-border bg-dark-card p-3 space-y-2">
+            <strong id="hotFilmPreviewTitle" class="text-white"></strong>
+            <p id="hotFilmPreviewCaption" class="text-slate-300"></p>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2"><figure><figcaption class="mb-1 text-slate-400">Ảnh PC</figcaption><img id="hotFilmPreviewPc" class="w-full rounded border border-dark-border" alt="Ảnh chụp trang phim trên PC"></figure><figure><figcaption class="mb-1 text-slate-400">Ảnh mobile</figcaption><img id="hotFilmPreviewMobile" class="max-h-80 mx-auto rounded border border-dark-border" alt="Ảnh chụp trang phim trên điện thoại"></figure></div>
+          </div>
           <div class="flex flex-wrap items-center gap-3 border-t border-dark-border pt-3">
             <strong class="text-white">Lịch tự đăng</strong>
             <label class="flex items-center gap-1.5">Mỗi ngày lúc <input id="autoHotPostTime" type="time" value="19:00" class="bg-[#1c2733] text-white border border-dark-border rounded-md px-2 py-1"></label>
@@ -800,8 +806,15 @@
         </div>
 
       </div>
-      <div id="tab-content-dashboard" class="tab-pane hidden flex-1 p-6 space-y-6 overflow-y-auto">
-        <h2 class="text-xl font-bold text-white">Tổng quan hiệu suất</h2>
+      <div id="tab-content-dashboard" class="tab-pane flex-1 p-6 space-y-6 overflow-y-auto">
+        <h2 class="text-xl font-bold text-white">Bắt đầu với bot</h2>
+        <p class="text-sm text-slate-400">Kiểm tra trạng thái bên dưới, chọn nền tảng rồi dùng “Quét thử” hoặc “Kiểm tra khung soạn” trước khi bật lịch đăng.</p>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+          <div class="rounded-xl border border-dark-border bg-dark-card p-4 space-y-2"><strong>Facebook Page</strong><p id="overviewFacebook" class="text-amber-300">Đang tải trạng thái...</p><div class="flex gap-2"><button onclick="switchTab('accounts')" class="rounded bg-[#274054] px-3 py-1.5 text-white">Tài khoản & Page</button><button onclick="checkLoginStatus()" class="rounded border border-dark-border px-3 py-1.5">Kiểm tra phiên</button></div></div>
+          <div class="rounded-xl border border-dark-border bg-dark-card p-4 space-y-2"><strong>Threads</strong><p id="overviewThreads" class="text-amber-300">Đang tải trạng thái...</p><div class="flex gap-2"><button onclick="switchTab('threads')" class="rounded bg-[#274054] px-3 py-1.5 text-white">Mở Threads</button><button onclick="checkThreadsLoginStatus()" class="rounded border border-dark-border px-3 py-1.5">Kiểm tra phiên</button></div></div>
+          <div class="rounded-xl border border-dark-border bg-dark-card p-4 space-y-2"><strong>X</strong><p id="overviewX" class="text-amber-300">Đang tải trạng thái...</p><div class="flex gap-2"><button onclick="switchTab('x')" class="rounded bg-[#274054] px-3 py-1.5 text-white">Mở X</button><button onclick="checkXLoginStatus()" class="rounded border border-dark-border px-3 py-1.5">Kiểm tra phiên</button></div></div>
+          <div class="rounded-xl border border-dark-border bg-dark-card p-4 space-y-2"><strong>Đăng phim tự động</strong><p id="overviewSchedule" class="text-amber-300">Đang tải trạng thái...</p><button onclick="switchTab('threads')" class="rounded bg-[#274054] px-3 py-1.5 text-white">Xem lịch và chọn tài khoản</button></div>
+        </div>
 
         <div class="grid grid-cols-4 gap-4">
           <div class="bg-dark-card border border-dark-border p-4 rounded-xl">
@@ -810,19 +823,16 @@
             <p class="text-[11px] text-slate-500 mt-1">Giới hạn mặc định: 5/ngày</p>
           </div>
           <div class="bg-dark-card border border-dark-border p-4 rounded-xl">
-            <p class="text-xs text-slate-400">Tỷ lệ thành công</p>
-            <h3 class="text-2xl font-bold text-emerald-400 mt-1">98.5%</h3>
-            <p class="text-[11px] text-slate-500 mt-1">Dừng khi cần xác minh</p>
+            <p class="text-xs text-slate-400">Tình trạng Facebook</p>
+            <h3 id="statFacebookStatus" class="text-sm font-bold text-amber-300 mt-1">Đang kiểm tra</h3>
           </div>
           <div class="bg-dark-card border border-dark-border p-4 rounded-xl">
             <p class="text-xs text-slate-400">AI Sinh bình luận</p>
-            <h3 class="text-2xl font-bold text-purple-400 mt-1">Gemini Pro</h3>
-            <p class="text-[11px] text-slate-500 mt-1">Chủ đề chuẩn ngữ cảnh</p>
+            <h3 id="statGeminiStatus" class="text-sm font-bold text-purple-400 mt-1">Đang kiểm tra</h3>
           </div>
           <div class="bg-dark-card border border-dark-border p-4 rounded-xl">
             <p class="text-xs text-slate-400">Fanpage đại diện</p>
-            <h3 class="text-lg font-bold text-slate-200 mt-1 truncate">Sẵn sàng</h3>
-            <p class="text-[11px] text-emerald-400 mt-1">● Đang hoạt động</p>
+            <h3 id="statPageName" class="text-lg font-bold text-slate-200 mt-1 truncate">Chưa xác định</h3>
           </div>
         </div>
 

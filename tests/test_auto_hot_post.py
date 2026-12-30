@@ -68,6 +68,13 @@ class AutoHotPostTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertFalse(self.scheduler.state()["enabled"])
 
+    def test_checkpoint_blocks_enabling(self):
+        db.set_checkpoint_hold("facebook", "Cần xác minh")
+        result = self.scheduler.start(["facebook", "threads"], "19:00")
+        self.assertFalse(result["success"])
+        self.assertIn("facebook", result["message"])
+        self.assertFalse(self.scheduler.state()["enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()
