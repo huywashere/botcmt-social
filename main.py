@@ -1,5 +1,6 @@
 import os
 import sys
+import ctypes
 
 # Khắc phục lỗi khi chạy ngầm qua pythonw.exe (tránh lỗi sys.stdout và sys.stderr là None)
 if sys.stdout is None:
@@ -929,6 +930,9 @@ class DesktopAPI:
         return {"success": success, "message": "Đã cập nhật kết quả kiểm tra" if success else "Đề xuất không còn cần kiểm tra"}
 
 def main():
+    if sys.platform == "win32":
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Flexphim.SocialCommentBot")
+
     # 1. Khởi tạo cơ sở dữ liệu SQLite
     init_db()
 
@@ -940,7 +944,7 @@ def main():
 
     # 4. Tạo cửa sổ Desktop ứng dụng
     window = webview.create_window(
-        title="Facebook, Threads & 𝕏 (Twitter) Auto Commenter - Pro Edition",
+        title="Social Comment Bot",
         url=web_dir,
         js_api=api,
         width=1240,
@@ -950,7 +954,8 @@ def main():
     )
 
     # 5. Khởi động GUI với Edge Chromium (WebView2)
-    webview.start(debug=False)
+    icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "assets", "bot-logo.ico")
+    webview.start(debug=False, icon=icon_path)
 
 if __name__ == "__main__":
     main()

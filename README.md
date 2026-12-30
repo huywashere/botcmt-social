@@ -56,7 +56,7 @@ c:\bot-cmt fb\
 ## 🚀 Hướng Dẫn Sử Dụng
 
 ### Bước 1: Khởi động phần mềm
-- Nhấp đúp **Khoi Dong Bot (Khong Terminal).lnk** hoặc `Chay_Khong_Terminal.vbs` để mở giao diện không có cửa sổ terminal. File `run.bat` dành cho lúc cần xem lỗi trực tiếp trong terminal. Nếu khởi động nền thất bại, xem `bot_startup_error.log` trong thư mục dự án.
+- Nhấp đúp **Social Comment Bot** trên Desktop để mở giao diện không có cửa sổ terminal; sau khi mở có thể ghim icon của cửa sổ lên taskbar. Bấm shortcut lần nữa sẽ đưa cửa sổ đang chạy lên trước thay vì mở bot trùng. File `run.bat` dành cho lúc cần xem lỗi trực tiếp trong terminal. Nếu khởi động nền thất bại, xem `bot_startup_error.log` trong thư mục dự án.
 
 ### Bước 2: Đăng nhập Facebook
 - Vào tab **Tài khoản & Page** -> Bấm **"Mở trình duyệt đăng nhập Facebook"**.
