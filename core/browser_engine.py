@@ -243,10 +243,12 @@ class BrowserEngine:
             current_url = self.page.url
             if "login" in current_url:
                 return False
-            # Tìm avatar hoặc nút tạo bài viết
+            # Facebook có thể mở dưới danh tính Page và không render div[role="feed"].
             has_feed = self.page.locator('div[role="feed"]').count() > 0 or \
                        self.page.locator('div[aria-label="Tài khoản của bạn"]').count() > 0 or \
-                       self.page.locator('div[aria-label="Your profile"]').count() > 0
+                       self.page.locator('div[aria-label="Your profile"]').count() > 0 or \
+                       self.page.locator('[aria-label="Tài khoản, trang cá nhân của bạn"]').count() > 0 or \
+                       self.page.locator('[aria-label="Account, your profile"]').count() > 0
             return has_feed
         except Exception:
             return False
@@ -628,11 +630,13 @@ class BrowserEngine:
                 self.page.goto("https://www.facebook.com", timeout=25000, wait_until="domcontentloaded")
                 time.sleep(2)
 
-            # 2. Kiểm tra xem hiện tại đã là Fanpage này chưa
+            # 2. Page mode đặt tên Page trong khung soạn, không nhất thiết trong header.
             is_already = self.page.evaluate("""(name) => {
-                const header = document.querySelector('header, div[role="banner"], [role="navigation"]');
-                if (header && header.innerText.toLowerCase().includes(name.toLowerCase())) return true;
-                return false;
+                const composer = [...document.querySelectorAll('[role="region"][aria-label="Tạo bài viết"], [role="region"][aria-label="Create post"]')]
+                    .some(el => el.innerText.toLowerCase().includes(name.toLowerCase()));
+                const dashboard = document.body.innerText.includes('Bảng điều khiển dành cho doanh nghiệp') ||
+                    document.body.innerText.includes('Professional dashboard');
+                return composer && dashboard;
             }""", page_name)
             if is_already:
                 return True, f"Hiện tại đã là Fanpage {page_name}"
