@@ -57,6 +57,14 @@ class HotFilmPublisherTests(unittest.TestCase):
         self.assertLessEqual(len(caption), 260)
         self.assertEqual(_caption_for_film("Tân Liêu Trai", "")[0], caption)
 
+    def test_threads_profile_display_link_confirms_caption(self):
+        from core.threads_engine import _caption_visible_on_threads
+
+        caption = "Ghé FlexPhim xem Tân Liêu Trai: https://flexphim.top"
+        profile_text = "flexphim.top 1 phút Ghé FlexPhim xem Tân Liêu Trai: flexphim.top"
+        self.assertTrue(_caption_visible_on_threads(caption, profile_text))
+        self.assertFalse(_caption_visible_on_threads(caption, "flexphim.top 1 phút Bài khác: flexphim.top"))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.old_path = db.DB_PATH

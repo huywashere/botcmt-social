@@ -27,6 +27,13 @@ def _log(*parts):
         encoding = sys.stdout.encoding or "utf-8"
         sys.stdout.write(message.encode(encoding, errors="replace").decode(encoding))
 
+
+def _caption_visible_on_threads(caption, profile_text):
+    """Threads renders a linked URL as its domain instead of the typed scheme."""
+    expected = re.sub(r"https?://(?:www\.)?", "", " ".join(caption.split()), flags=re.IGNORECASE)
+    return bool(expected) and expected in " ".join(profile_text.split())
+
+
 class ThreadsEngine:
     _active_instances = {}
     _active_lock = threading.Lock()
@@ -578,25 +585,27 @@ class ThreadsEngine:
             except Exception:
                 feedback = []
             profile_url = f"{BASE_URL}/@{account}"
-            for attempt in range(4):
+            for attempt in range(7):
                 self.page.goto(profile_url, wait_until="domcontentloaded", timeout=18000)
                 reason = checkpoint_reason(self.page)
                 if reason:
                     return False, f"CHECKPOINT_DETECTED: {reason}", ""
+                try:
+                    self.page.locator('a[href*="/post/"]').first.wait_for(timeout=6000)
+                except Exception:
+                    pass
                 body = " ".join(self.page.locator("body").inner_text(timeout=8000).split())
-                if caption in body:
+                if _caption_visible_on_threads(caption, body):
                     link = ""
                     try:
-                        text_node = self.page.get_by_text(caption, exact=True).first
-                        if text_node.count():
-                            link = text_node.evaluate(
-                                "el => el.closest('article')?.querySelector('a[href*=\"/post/\"]')?.href || ''"
-                            )
+                        link = self.page.locator(f'a[href^="{profile_url}/post/"]').first.get_attribute("href", timeout=3000) or ""
+                        if link.startswith("/"):
+                            link = BASE_URL + link
                     except Exception:
                         pass
                     return True, "Đã xác nhận bài đăng trên trang cá nhân Threads", link or profile_url
-                if attempt < 3:
-                    time.sleep(5)
+                if attempt < 6:
+                    time.sleep(8)
             detail = (feedback[-1][:140] if feedback else "") or (
                 "HTTP " + ", ".join(str(code) for code in http_errors[-3:]) if http_errors else ""
             )
