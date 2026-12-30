@@ -202,19 +202,19 @@ def _remove_batch_images(batch_id):
 
 
 def _caption_for_film(title, description="", max_length=260):
-    """Introduce FlexPhim; use the selected ranked film only as a concrete example."""
+    """Introduce the movie website casually without exposing its name or URL."""
     clean_title = " ".join(str(title).split()).strip(" ,.;:!?")
-    if not clean_title:
+    if not clean_title or re.search(r"flex\s?phim|https?://|www\.", clean_title, re.IGNORECASE):
         return "", ""
     if len(clean_title) > 58:
         clean_title = clean_title[:58].rsplit(" ", 1)[0].rstrip(" ,.;:") + "…"
     templates = (
-        "Đang tìm phim để xem? Ghé FlexPhim để lướt mục phim xem nhiều. Hôm nay có {title}; hai ảnh là trang phim trên PC và điện thoại. Xem thêm: {site}",
-        "Muốn chọn phim tối nay? Trên FlexPhim có mục phim xem nhiều để bạn tham khảo, chẳng hạn {title}. Đây là giao diện trang phim trên PC và điện thoại: {site}",
-        "Lướt FlexPhim để tìm phim hợp gu nhé. {title} là một phim trong mục xem nhiều; hai ảnh chụp cho thấy trang phim trên PC và điện thoại. Xem tại {site}",
+        "Tối nay chưa biết cày gì? Lướt web phim một vòng, ngó mục xem nhiều là có vài gợi ý liền. {title} đang ở đó nè. Mình chụp thử giao diện PC và điện thoại cho mọi người xem 👀",
+        "Team chọn phim lâu hơn xem phim đâu rồi? Mở web phim, lướt mục xem nhiều cho dễ chốt kèo. Thấy {title} nên chụp luôn giao diện PC với điện thoại, mọi người thấy ổn áp không?",
+        "Kiếm phim hợp mood tối nay hơi đau đầu ha. Vào web phim lướt mục xem nhiều thử, mình vừa thấy {title}. Hai ảnh là giao diện trên PC và điện thoại, nhìn có dễ chọn phim hơn không?",
     )
     index = int.from_bytes(hashlib.sha256(clean_title.encode("utf-8")).digest()[:2], "big") % len(templates)
-    caption = templates[index].format(title=clean_title, site=SITE)
+    caption = templates[index].format(title=clean_title)
     return (caption, "site") if 35 <= len(caption) <= max_length else ("", "")
 
 
@@ -288,7 +288,7 @@ def publish_hot_film(platforms):
     if not caption:
         remove_generated_images((film["image_path"], film["mobile_image_path"]),
                                 "social_post_images", r"hot-[a-z0-9-]+-(?:pc|mobile)\.webp")
-        return {"success": False, "message": "Chưa tạo được caption giới thiệu FlexPhim"}
+        return {"success": False, "message": "Chưa tạo được caption giới thiệu web phim"}
     batch_id = reserve_hot_batch(platforms, film, caption)
     if not batch_id:
         remove_generated_images((film["image_path"], film["mobile_image_path"]),
@@ -310,7 +310,7 @@ def preview_hot_film(platforms):
         caption, caption_mode = _caption_for_film(film["title"], film["description"])
         images = ["data:image/webp;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii") for path in paths]
         return {"success": bool(caption), "message": "Đã chụp trang phim và tạo caption; chưa đăng bài" if caption else
-                "Đã chụp trang phim nhưng chưa tạo được caption giới thiệu FlexPhim; chưa đăng bài",
+                "Đã chụp trang phim nhưng chưa tạo được caption giới thiệu web phim; chưa đăng bài",
                 "title": film["title"], "film_url": film["url"], "caption": caption,
                 "caption_mode": caption_mode,
                 "pc_image": images[0], "mobile_image": images[1]}

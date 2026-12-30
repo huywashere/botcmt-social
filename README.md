@@ -85,7 +85,7 @@ c:\bot-cmt fb\
 - Tab Threads cho phép thêm nhiều tài khoản. Chọn một tài khoản rồi bấm **Đăng nhập Threads**; mỗi tài khoản có profile trình duyệt, giới hạn ngày, thời gian nghỉ quét và trạng thái xác minh riêng. Bấm **Chạy tất cả** để chạy các worker đồng thời; mặc định worker chỉ tạo đề xuất chờ duyệt. Đóng cửa sổ Chrome đăng nhập của tài khoản đó trước khi quét. Nút đăng một bài Threads dùng tài khoản đang chọn; lịch đăng phim hot cho phép chọn nhiều tài khoản.
 - Đăng nhập Threads, đóng cửa sổ Chrome đăng nhập và bấm **Kiểm tra đăng nhập**.
 - Trong tab Threads, bấm **Chụp phim & đăng Threads**. Mỗi lần bấm chỉ xử lý một phim bằng tài khoản đang chọn. Bấm **Chụp thử PC/mobile · không đăng** để xem hai ảnh WebP và caption trước khi dùng chức năng đăng.
-- Bot đọc bảng phim xem nhiều của FlexPhim, chụp trang chi tiết ở kích thước PC/mobile, viết caption giới thiệu website và chỉ nhắc tên phim như một ví dụ, rồi đưa cả hai ảnh vào khung soạn Threads.
+- Bot đọc bảng phim xem nhiều của FlexPhim, chụp trang chi tiết ở kích thước PC/mobile, viết caption Gen Z nhẹ giới thiệu web phim mà không ghi tên hoặc link web, rồi đưa cả hai ảnh vào khung soạn Threads.
 - Kết quả và phim đã chọn được lưu để tránh đăng trùng. Nếu kết quả đăng chưa xác nhận được, hãy kiểm tra trang cá nhân Threads; bot không tự gửi lại bài đó.
 
 ### Đăng phim đang hot lên Facebook Page, Threads và X
@@ -93,11 +93,11 @@ c:\bot-cmt fb\
 - Trong tab Threads, chọn các nền tảng rồi bấm **Chọn phim hot & đăng 1 lượt** để đăng một lần. Hoặc chọn giờ, tích các tài khoản Threads cần đăng rồi bấm **Bật lịch tự đăng**. Lịch mặc định tắt, tối đa một phim mỗi ngày và tiếp tục sau khi mở lại ứng dụng nếu đã được bật. Nút **Dừng lịch** ngừng các lượt tiếp theo; lượt đang xử lý sẽ hoàn tất hoặc dừng ở trạng thái cần kiểm tra.
 - Mỗi tài khoản Threads phải được thêm và đăng nhập riêng trong tab Threads. Lịch ghi kết quả riêng cho từng tài khoản đã chọn, xử lý lần lượt và không tự gửi lại bài chưa xác nhận. Nếu ứng dụng bị ngắt giữa lúc đăng, lịch dừng để kiểm tra thủ công.
 - Bot kiểm tra trước mọi phiên đăng nhập đã chọn. Với Facebook, cần chọn Fanpage có URL thật trong tab Tài khoản & Page.
-- Nguồn xếp hạng là bảng `top-viewed` của FlexPhim; bot chọn phim có trang chi tiết chụp được, chụp giao diện PC và mobile, tự nén hai ảnh sang WebP trong `social_post_images/`, rồi viết caption ngắn giới thiệu website kèm tên phim và link FlexPhim.
+- Nguồn xếp hạng là bảng `top-viewed` của FlexPhim; bot chọn phim có trang chi tiết chụp được, chụp giao diện PC và mobile, tự nén hai ảnh sang WebP trong `social_post_images/`, rồi viết caption ngắn giới thiệu web phim và nhắc tên phim như một ví dụ.
 - Sau khi tất cả nền tảng đã chọn xác nhận đăng thành công, bot tự xóa hai ảnh chụp tạm. Nếu có kết quả cần kiểm tra, bot giữ ảnh để đối chiếu. Nút đăng một bài Threads cũng tự xóa ảnh tạm sau khi đăng thành công.
 - Bấm **Kiểm tra khung soạn, không đăng** để thử hai ảnh WebP trên những nền tảng đã chọn. Nếu một lượt đăng dở dang, từng nền tảng hiện trạng thái riêng: mở trang gốc kiểm tra, chọn **Đã đăng** hoặc **Chưa đăng**, sau đó bấm **Tiếp tục phần chưa gửi**. Bot không tự gửi lại lượt chưa xác nhận.
 - Bot ghi kết quả riêng cho từng nền tảng, không tự thử lại nếu chưa xác nhận được bài đã lên. Nếu FlexPhim tạm thời không trả bảng xếp hạng, tác vụ dừng mà không đăng bài.
-- Caption giới thiệu FlexPhim được tạo từ mẫu ngắn theo phim đã chọn; không cần khóa Gemini hay mô tả cốt truyện. Sau khi bấm đăng Threads, bot kiểm tra trang cá nhân nhiều lượt; khi chưa thấy bài, trạng thái là **Cần kiểm tra**, giữ ảnh và tắt lịch tự đăng cho tới khi bạn đối chiếu thủ công.
+- Caption giới thiệu web phim được tạo từ mẫu ngắn theo phim đã chọn; không cần khóa Gemini hay mô tả cốt truyện. Caption không chứa tên hoặc link web. Sau khi bấm đăng Threads, bot kiểm tra trang cá nhân nhiều lượt; khi chưa thấy bài, trạng thái là **Cần kiểm tra**, giữ ảnh và tắt lịch tự đăng cho tới khi bạn đối chiếu thủ công.
 
 ### Tải ảnh để bình luận
 

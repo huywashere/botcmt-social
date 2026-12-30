@@ -50,12 +50,15 @@ class HotFilmPublisherTests(unittest.TestCase):
                       "Câu chuyện đưa hai người tới một ngôi làng xa xôi."
         caption, mode = _caption_for_film("Tân Liêu Trai", description)
         self.assertEqual(mode, "site")
-        self.assertIn("FlexPhim", caption)
-        self.assertIn("https://flexphim.top", caption)
+        self.assertIn("web phim", caption)
+        self.assertNotIn("FlexPhim", caption)
+        self.assertNotIn("flexphim.top", caption)
+        self.assertNotIn("http", caption)
         self.assertIn("Tân Liêu Trai", caption)
         self.assertNotIn("Hạ Phi Tuyết", caption)
         self.assertLessEqual(len(caption), 260)
         self.assertEqual(_caption_for_film("Tân Liêu Trai", "")[0], caption)
+        self.assertEqual(_caption_for_film("FlexPhim bản mới", ""), ("", ""))
 
     def test_threads_profile_display_link_confirms_caption(self):
         from core.threads_engine import _caption_visible_on_threads
