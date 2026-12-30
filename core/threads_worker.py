@@ -28,6 +28,10 @@ class ThreadsWorker:
         self.scan_running = False
         self._scan_lock = threading.Lock()
 
+    def review_required(self):
+        return get_setting(f"threads_review_required:{self.account_id}",
+                           get_setting("review_required", "1")) != "0"
+
     def notify_ui(self, event_type, data):
         """Gửi thông báo cập nhật về giao diện"""
         if self.ui_callback:
@@ -218,7 +222,7 @@ class ThreadsWorker:
                             log_skipped_post("threads_comment_logs", post_url, post_content[:100], comment_text, reason, account_id=self.account_id)
                             continue
 
-                        if get_setting("review_required", "1") == "1":
+                        if self.review_required():
                             try:
                                 queued = queue_comment("threads", post_url, post_content[:400], comment_text,
                                                        selected_comment_image(), account_id=self.account_id)

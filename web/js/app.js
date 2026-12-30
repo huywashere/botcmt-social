@@ -9,6 +9,7 @@ let currentXLogs = [];
 let approvalQueueItems = [];
 let reviewRequired = true;
 let facebookReviewRequired = true;
+let threadsReviewRequired = true;
 let threadsAccounts = [];
 
 // Clock update
@@ -47,6 +48,15 @@ async function saveFacebookAutoSend(enabled) {
   await window.pywebview.api.set_setting('facebook_review_required', enabled ? '0' : '1');
   facebookReviewRequired = !enabled;
   showToast(enabled ? 'Facebook sẽ tự gửi bình luận phù hợp khi bạn bật bot' : 'Facebook sẽ đưa bình luận vào hàng chờ duyệt');
+}
+
+async function saveThreadsAutoSend(enabled) {
+  const accountId = document.getElementById('threadsAccountSelect')?.value;
+  if (!accountId) return;
+  await window.pywebview.api.set_setting(`threads_review_required:${accountId}`, enabled ? '0' : '1');
+  threadsReviewRequired = !enabled;
+  showToast(enabled ? 'Tài khoản Threads này sẽ tự gửi bình luận khi bot chạy' : 'Tài khoản Threads này sẽ chờ bạn duyệt');
+  await loadThreadsAccounts();
 }
 
 async function saveThreadsDailyLimit(value) {
@@ -831,6 +841,9 @@ async function loadThreadsAccounts() {
     picker.value = result.selected;
   }
   const selectedAccount = threadsAccounts.find(account => account.id === result.selected);
+  threadsReviewRequired = selectedAccount?.review_required !== false;
+  const autoSend = document.getElementById('threadsAutoSendComments');
+  if (autoSend) autoSend.checked = !threadsReviewRequired;
   const loginBadge = document.getElementById('threadsLoginStatusBadge');
   if (loginBadge && selectedAccount) {
     loginBadge.innerText = `${selectedAccount.label}: ${selectedAccount.checkpoint_hold ? 'cần xác minh' : selectedAccount.login_checked ? 'đã kiểm tra đăng nhập' : 'cần kiểm tra đăng nhập'}`;
@@ -1327,7 +1340,7 @@ async function pollThreadsBackendState() {
           autoPill.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700';
         }
         if (btnToggle) {
-          btnToggle.innerText = reviewRequired ? 'Bật quét & đề xuất' : 'Bật tự cào & bình luận';
+          btnToggle.innerText = threadsReviewRequired ? 'Bật quét & đề xuất' : 'Bật tự cào & bình luận';
           btnToggle.classList.remove('opacity-75');
         }
         if (sidebarThreadsBadge) sidebarThreadsBadge.classList.add('hidden');

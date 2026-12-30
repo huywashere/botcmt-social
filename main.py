@@ -148,9 +148,19 @@ class DesktopAPI:
                           "is_running": self._ensure_threads_worker(row["id"]).is_running,
                           "scan_running": self._ensure_threads_worker(row["id"]).scan_running,
                           "login_checked": row["id"] in self.threads_login_checked,
+                          "review_required": self._ensure_threads_worker(row["id"]).review_required(),
                           "checkpoint_hold": get_checkpoint_hold(threads_account_key(row["id"]))}
                          for row in list_threads_accounts()],
         }
+
+    def resume_enabled_comments(self):
+        """Resume only the comment workers that were enabled when the app closed."""
+        if get_setting("auto_comment_enabled", "0") == "1":
+            self.worker.start_auto()
+        for account in list_threads_accounts():
+            account_id = account["id"]
+            if get_setting(f"threads_auto_comment_enabled:{account_id}", "0") == "1":
+                self._ensure_threads_worker(account_id).start_auto()
 
     def add_threads_account(self, label):
         try:
@@ -410,7 +420,7 @@ class DesktopAPI:
         if self.threads_publish_running or self.hot_publish_running or self.composer_check_running:
             return {"success": False, "message": "Đang đăng một bài Threads; hãy đợi hoàn tất"}
         started = self.threads_worker.start_auto()
-        message = "Đã bật quét và tạo đề xuất Threads" if get_setting("review_required", "1") == "1" else "Đã bật tự bình luận Threads"
+        message = "Đã bật quét và tạo đề xuất Threads" if self.threads_worker.review_required() else "Đã bật tự bình luận Threads"
         return {"success": bool(started), "message": message if started else "Threads chưa thể bắt đầu; xem trạng thái chi tiết"}
 
     def start_all_threads_auto(self):
@@ -966,6 +976,8 @@ def _run_main():
         min_size=(1050, 680),
         background_color="#0d0d11"
     )
+
+    api.resume_enabled_comments()
 
     # 5. Khởi động GUI với Edge Chromium (WebView2)
     icon_path = str(RESOURCE_ROOT / "web" / "assets" / "bot-logo.ico")

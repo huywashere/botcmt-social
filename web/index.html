@@ -418,6 +418,7 @@
           <select id="threadsAccountSelect" onchange="selectThreadsAccount(this.value)" class="bg-dark-input border border-dark-border rounded-md px-2 py-1.5 text-slate-200 min-w-[150px]"></select>
           <input id="threadsAccountName" type="text" maxlength="50" placeholder="Tên tài khoản mới" class="bg-dark-input border border-dark-border rounded-md px-2 py-1.5 text-slate-200 w-40">
           <button onclick="addThreadsAccount()" class="px-3 py-1.5 bg-[#284258] text-slate-100 rounded-md">Thêm tài khoản</button>
+          <label class="flex items-center gap-1.5 text-slate-200"><input id="threadsAutoSendComments" type="checkbox" onchange="saveThreadsAutoSend(this.checked)"> Tự gửi bình luận tài khoản này</label>
           <button onclick="startAllThreadsAccounts()" class="px-3 py-1.5 bg-[#375a49] text-slate-100 rounded-md">Chạy tất cả</button>
           <button onclick="stopAllThreadsAccounts()" class="px-3 py-1.5 bg-[#4c3339] text-slate-100 rounded-md">Dừng tất cả</button>
           <span class="text-slate-400">Mỗi tài khoản dùng profile riêng. Đóng Chrome đăng nhập trước khi kiểm tra hoặc quét.</span>
@@ -959,7 +960,7 @@
             <input id="inputReviewRequired" type="checkbox" checked onchange="saveReviewRequired(this.checked)">
             Yêu cầu duyệt từng bình luận do bot đề xuất
           </label>
-          <p class="mt-2 text-xs text-slate-400">Tùy chọn này áp dụng cho Threads và X. Facebook có công tắc “Tự gửi bình luận FB” ngay trong tab Newsfeed. Khi tắt tự gửi, bot đưa bình luận vào hàng chờ duyệt.</p>
+          <p class="mt-2 text-xs text-slate-400">Tùy chọn này áp dụng cho X và tài khoản Threads chưa có cấu hình riêng. Facebook và tài khoản Threads đang chọn có công tắc tự gửi trong tab tương ứng.</p>
           <div class="mt-3 flex items-center gap-2 text-xs text-slate-300">
             <label for="inputThreadsDailyLimit">Giới hạn Threads/ngày:</label>
             <input id="inputThreadsDailyLimit" type="number" min="1" max="250" value="5" onchange="saveThreadsDailyLimit(this.value)" class="w-16 bg-dark-input border border-dark-border rounded p-1 text-slate-200">

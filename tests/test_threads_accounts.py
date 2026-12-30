@@ -41,6 +41,10 @@ class ThreadsAccountTests(unittest.TestCase):
         second_id = added["account_id"]
         self.assertEqual(api.selected_threads_account, second_id)
         self.assertIsNot(api.threads_workers["default"], api.threads_workers[second_id])
+        db.set_setting(f"threads_review_required:{second_id}", "0")
+        self.assertFalse(api.threads_workers[second_id].review_required())
+        self.assertTrue(api.threads_workers["default"].review_required())
+        self.assertFalse(next(row for row in api.get_threads_accounts()["accounts"] if row["id"] == second_id)["review_required"])
         self.assertTrue(api.select_threads_account("default")["success"])
         self.assertFalse(api.select_threads_account("nonexistent")["success"])
         with patch.object(api.threads_workers["default"], "start_auto", return_value=True) as first, patch.object(
@@ -48,6 +52,17 @@ class ThreadsAccountTests(unittest.TestCase):
         ) as second:
             self.assertTrue(api.start_all_threads_auto()["success"])
             first.assert_called_once()
+            second.assert_called_once()
+
+        db.set_setting("auto_comment_enabled", "1")
+        db.set_setting("threads_auto_comment_enabled:default", "0")
+        db.set_setting(f"threads_auto_comment_enabled:{second_id}", "1")
+        with patch.object(api.worker, "start_auto", return_value=True) as facebook, patch.object(
+            api.threads_workers["default"], "start_auto", return_value=True
+        ) as first, patch.object(api.threads_workers[second_id], "start_auto", return_value=True) as second:
+            api.resume_enabled_comments()
+            facebook.assert_called_once()
+            first.assert_not_called()
             second.assert_called_once()
 
     def test_login_browser_uses_selected_account_profile(self):
